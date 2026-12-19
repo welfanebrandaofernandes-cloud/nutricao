@@ -356,15 +356,16 @@ async function telaLancar(categoria) {
   };
   // Áudio: reconhecimento de voz do próprio navegador (Safari/Chrome), em português
   const Reconhecedor = window.SpeechRecognition || window.webkitSpeechRecognition;
-  let rec = null;
+  let rec = null, usarTeclado = () => {};
   $('#l-mic').onclick = () => {
-    if (!Reconhecedor) return aviso('Use o microfone do teclado do iPhone (🎤) na caixa de texto');
+    usarTeclado = () => { const t = $('#l-texto'); t.focus(); aviso('Toque no 🎤 do teclado do iPhone e fale os alimentos'); };
+    if (!Reconhecedor) return usarTeclado();
     if (rec) { rec.stop(); return; }
     rec = new Reconhecedor(); rec.lang = 'pt-BR'; rec.interimResults = true; rec.continuous = true;
     const antes = $('#l-texto').value.trim();
     rec.onresult = e => { $('#l-texto').value = [antes, [...e.results].map(r => r[0].transcript).join(' ')].filter(Boolean).join(', '); };
-    rec.onerror = e => { aviso(e.error === 'not-allowed' ? 'Permita o microfone para este site nos Ajustes' : 'Não consegui ouvir; tente de novo'); };
-    rec.onend = () => { rec = null; $('#l-ouvindo').classList.add('oculto'); $('#l-mic').textContent = '🎤'; if ($('#l-texto').value.trim()) $('#l-ok').click(); };
+    rec.onerror = e => { console.log('voz:', e.error); usarTeclado(); };
+    rec.onend = () => { rec = null; if (!$('#l-ouvindo')) return; $('#l-ouvindo').classList.add('oculto'); $('#l-mic').textContent = '🎤'; if ($('#l-texto').value.trim()) $('#l-ok').click(); };
     $('#l-ouvindo').classList.remove('oculto'); $('#l-mic').textContent = '⏹'; rec.start();
   };
   tela.querySelectorAll('[data-freq]').forEach(b => b.onclick = async () => {
