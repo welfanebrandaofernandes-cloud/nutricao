@@ -372,17 +372,96 @@ async function telaConfirmacao(ctx) {
   desenhar();
 }
 
+const ROTULO_FONTE = { PREPARACAO: 'preparação', USUARIO: 'seu', USDA: 'USDA', TACO: 'TACO' };
 function escolherAlimento(termoInicial, aoEscolher, aoCancelar) {
-  tela.innerHTML = `<div class="cartao"><h2>Buscar alimento</h2><input id="busca" placeholder="ex.: arroz cozido, frango grelhado" value="${esc(termoInicial)}">
-    <div class="lista-busca" id="res"></div><button class="secundario grande" id="voltar" style="margin-top:10px">Voltar</button>
-    <p class="pequeno">Base: TACO 4ª ed. (NEPA/UNICAMP). Prefira o preparo correto (cru × cozido muda muito as calorias).</p></div>`;
+  tela.innerHTML = `<div class="cartao"><h2>Buscar alimento</h2><input id="busca" placeholder="ex.: ovo mexido, café com leite, arroz" value="${esc(termoInicial)}">
+    <div class="lista-busca" id="res"></div>
+    <div class="linha" style="margin-top:10px"><button class="secundario" id="criar">+ Criar alimento ou receita</button><button class="fantasma fixo" id="voltar">Voltar</button></div>
+    <p class="pequeno">Bases: TACO 4ª ed. (NEPA/UNICAMP), preparações calculadas a partir dela, leite líquido da USDA e alimentos criados por você.</p></div>`;
   let timer;
   const buscar = () => { clearTimeout(timer); timer = setTimeout(async () => {
     const r = await buscarAlimentos($('#busca').value).catch(() => []);
-    $('#res').innerHTML = r.map(a => `<button data-id="${a.id}">${esc(a.nome)} <span class="pequeno">· ${n0(a.kcal)} kcal/100 g</span></button>`).join('') || '<p class="pequeno" style="padding:8px">Nada encontrado. Tente outra palavra.</p>';
+    $('#res').innerHTML = r.map(a => `<button data-id="${a.id}">${esc(a.nome)} <span class="pequeno">· ${n0(a.kcal)} kcal/100 g · ${ROTULO_FONTE[a.fonte] || a.fonte}</span></button>`).join('') || '<p class="pequeno" style="padding:8px">Nada encontrado. Tente outra palavra ou crie o alimento.</p>';
     $('#res').querySelectorAll('button').forEach(b => b.onclick = () => aoEscolher(r.find(x => x.id == b.dataset.id)));
   }, 250); };
-  $('#busca').oninput = buscar; $('#voltar').onclick = aoCancelar; buscar(); $('#busca').focus();
+  $('#busca').oninput = buscar; $('#voltar').onclick = aoCancelar;
+  $('#criar').onclick = () => criarAlimento($('#busca').value, aoEscolher, () => escolherAlimento(termoInicial, aoEscolher, aoCancelar));
+  buscar(); $('#busca').focus();
+}
+
+// Criar alimento pelo rótulo ou receita pelos ingredientes. Fica salvo só para o usuário.
+function criarAlimento(nomeInicial, aoEscolher, aoVoltar) {
+  const ingr = [];
+  const num = id => { const v = $('#' + id).value.replace(',', '.').trim(); return v === '' ? null : Number(v); };
+  const desenhar = (modo = 'rotulo') => {
+    tela.innerHTML = `<div class="cartao"><h2>Novo alimento</h2>
+      <label>Nome</label><input id="c-nome" value="${esc(nomeInicial)}" placeholder="ex.: Whey Protein Growth (baunilha)">
+      <div class="chips"><button id="m-rot" style="${modo === 'rotulo' ? 'background:var(--primaria);color:#fff' : ''}">Pelo rótulo</button><button id="m-rec" style="${modo === 'receita' ? 'background:var(--primaria);color:#fff' : ''}">Receita (ingredientes)</button></div>
+      ${modo === 'rotulo' ? `
+        <p class="pequeno">Copie da tabela nutricional da embalagem. Use a porção que aparece no rótulo.</p>
+        <div class="linha"><div><label>Porção do rótulo</label><input id="c-porcao" type="number" inputmode="decimal" placeholder="ex.: 30"></div>
+          <div class="fixo"><label>Unidade</label><select id="c-un" style="width:80px"><option value="g">g</option><option value="ml">ml</option></select></div></div>
+        <div class="linha"><div><label>Calorias (kcal)</label><input id="c-kcal" type="number" inputmode="decimal"></div><div><label>Proteínas (g)</label><input id="c-prot" type="number" inputmode="decimal"></div></div>
+        <div class="linha"><div><label>Carboidratos (g)</label><input id="c-carb" type="number" inputmode="decimal"></div><div><label>Gorduras totais (g)</label><input id="c-gord" type="number" inputmode="decimal"></div></div>
+        <div class="linha"><div><label>Gorduras saturadas (g)</label><input id="c-sat" type="number" inputmode="decimal"></div><div><label>Fibras (g)</label><input id="c-fib" type="number" inputmode="decimal"></div></div>
+        <div class="linha"><div><label>Sódio (mg)</label><input id="c-sod" type="number" inputmode="decimal"></div><div><label>Cálcio (mg)</label><input id="c-cal" type="number" inputmode="decimal"></div></div>
+        <p class="pequeno">Campos em branco ficam "sem dado" (não viram zero).</p>`
+      : `<p class="pequeno">Adicione os ingredientes crus com as quantidades usadas. Se souber o peso final pronto, informe (a água que evapora concentra os nutrientes).</p>
+        ${ingr.map((i, k) => `<div class="item linha"><div>${esc(i.nome)}</div><div class="fixo">${n0(i.gramas)} g</div><button class="fantasma fixo" data-rm="${k}">✕</button></div>`).join('') || '<p class="pequeno">Nenhum ingrediente ainda.</p>'}
+        <button class="secundario" id="add-ing">+ Ingrediente</button>
+        <label>Peso final pronto (g, opcional)</label><input id="c-final" type="number" inputmode="decimal" placeholder="em branco = soma dos ingredientes">`}
+      <button class="grande" id="c-salvar" style="margin-top:12px">Salvar e usar</button>
+      <button class="fantasma" id="c-voltar">Voltar</button></div>`;
+    $('#m-rot').onclick = () => { nomeInicial = $('#c-nome').value; desenhar('rotulo'); };
+    $('#m-rec').onclick = () => { nomeInicial = $('#c-nome').value; desenhar('receita'); };
+    $('#c-voltar').onclick = aoVoltar;
+    tela.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { nomeInicial = $('#c-nome').value; ingr.splice(+b.dataset.rm, 1); desenhar('receita'); });
+    if (modo === 'receita') $('#add-ing').onclick = () => { nomeInicial = $('#c-nome').value;
+      escolherIngrediente(async a => {
+        const g = Number(String(prompt(`Quantos gramas de ${a.nome}?`, '100') ?? '').replace(',', '.'));
+        if (g > 0) ingr.push({ alimento_id: a.id, nome: a.nome, gramas: g });
+        desenhar('receita');
+      }, () => desenhar('receita'));
+    };
+    $('#c-salvar').onclick = async () => {
+      const nome = $('#c-nome').value.trim();
+      if (nome.length < 2) return aviso('Informe o nome');
+      try {
+        let id;
+        if (modo === 'rotulo') {
+          const porcao = num('c-porcao'), un = $('#c-un').value;
+          if (!(porcao > 0)) return aviso('Informe a porção do rótulo');
+          if (num('c-kcal') == null) return aviso('Informe as calorias');
+          const gramasPorcao = paraGramas(porcao, un, nome);
+          const por100 = v => v == null ? null : Math.round(v * 100 / gramasPorcao * 1000) / 1000;
+          const nutrientes = Object.fromEntries(NUTRIENTES.map(x => [x.chave, null]));
+          Object.assign(nutrientes, { kcal: por100(num('c-kcal')), proteina_g: por100(num('c-prot')), carboidrato_g: por100(num('c-carb')),
+            gordura_g: por100(num('c-gord')), gordura_saturada_g: por100(num('c-sat')), fibra_g: por100(num('c-fib')),
+            sodio_mg: por100(num('c-sod')), calcio_mg: por100(num('c-cal')) });
+          const r = await q(sb.from('alimentos').insert({ fonte: 'USUARIO', fonte_id: crypto.randomUUID(), nome, categoria: 'Meus alimentos', preparo: un === 'ml' ? 'líquido' : null,
+            nutrientes, referencia: `Rótulo informado por você (porção de ${porcao} ${un})`, usuario_id: estado.usuario.id }).select('id').single());
+          id = r.id;
+        } else {
+          if (!ingr.length) return aviso('Adicione os ingredientes');
+          id = await q(sb.rpc('criar_receita', { p_nome: nome, p_ingredientes: ingr.map(({ alimento_id, gramas }) => ({ alimento_id, gramas })), p_peso_final: num('c-final') }));
+        }
+        estado.cacheAlimentos.delete(id);
+        aviso('Alimento criado'); aoEscolher(await alimentoCompleto(id));
+      } catch (e) { falha(e); }
+    };
+  };
+  desenhar();
+}
+function escolherIngrediente(aoEscolher, aoVoltar) {
+  tela.innerHTML = `<div class="cartao"><h2>Ingrediente</h2><input id="busca" placeholder="ex.: ovo cru, aveia, leite"><div class="lista-busca" id="res"></div>
+    <button class="fantasma" id="voltar">Voltar</button></div>`;
+  let timer;
+  $('#busca').oninput = () => { clearTimeout(timer); timer = setTimeout(async () => {
+    const r = await buscarAlimentos($('#busca').value).catch(() => []);
+    $('#res').innerHTML = r.map(a => `<button data-id="${a.id}">${esc(a.nome)} <span class="pequeno">· ${n0(a.kcal)} kcal/100 g</span></button>`).join('');
+    $('#res').querySelectorAll('button').forEach(b => b.onclick = () => aoEscolher(r.find(x => x.id == b.dataset.id)));
+  }, 250); };
+  $('#voltar').onclick = aoVoltar; $('#busca').focus();
 }
 
 async function salvarRefeicao({ data, categoria, origem, fotoCaminho = null, ia = null, itens }) {
