@@ -43,7 +43,19 @@ function calcularTmb(p, peso) {
   if (!perfilCompleto(p) || !peso) return null;
   return tmb({ pesoKg: peso, alturaCm: Number(p.altura_cm), idade: idadeEmAnos(p.data_nascimento), sexo: p.sexo, gorduraPct: p.gordura_pct ? Number(p.gordura_pct) : null });
 }
-function calcularGasto(p, peso, treinos) {
+// Treino manual do mesmo tipo e dia de um treino importado do Garmin é tratado como duplicado e não entra no gasto.
+function semDuplicados(treinos) {
+  const garmin = new Set(treinos.filter(t => t.origem === 'garmin').map(t => t.data + t.tipo));
+  return treinos.filter(t => t.origem === 'garmin' || !garmin.has(t.data + t.tipo));
+}
+function calcularGasto(p, peso, treinosBrutos, resumoGarmin = null) {
+  const treinos = semDuplicados(treinosBrutos);
+  if (p.metodo_gasto === 'garmin' && resumoGarmin?.kcal_totais) {
+    const ex = treinos.reduce((s, t) => s + (t.kcal_ativas ?? 0), 0);
+    return { metodo: 'garmin', tmb: resumoGarmin.kcal_basal ?? 0, diaADia: resumoGarmin.kcal_totais - (resumoGarmin.kcal_basal ?? 0) - ex, exercicios: ex,
+      exerciciosIgnorados: 0, total: resumoGarmin.kcal_totais, formula: 'Garmin',
+      observacao: 'Total do dia medido pelo relógio (já inclui basal e treinos; nada foi somado de novo). No dia atual o valor ainda cresce até a meia-noite.' };
+  }
   const t = calcularTmb(p, peso); if (!t) return null;
   const tps = Number(p.treinos_por_semana) || 0;
   const fatorTotal = tps === 0 ? 'sedentario' : tps <= 3 ? 'leve' : tps <= 5 ? 'moderado' : tps <= 7 ? 'intenso' : 'muito_intenso';
@@ -98,6 +110,7 @@ async function iniciar() {
   estado.usuario = session.user;
   estado.perfil = (await q(sb.from('perfis').select('*').eq('usuario_id', session.user.id))).at(0) || null;
   $('#abas').classList.remove('oculto');
+  try { if (Date.now() - Number(localStorage.getItem('ultimaSincGarmin') || 0) > 2 * 3600 * 1000) sincronizarGarmin(3).catch(() => {}); } catch {}
   ir(perfilCompleto(estado.perfil) ? 'hoje' : 'perfil');
   if (!perfilCompleto(estado.perfil)) aviso('Preencha seu perfil para os cálculos funcionarem.');
 }
@@ -123,8 +136,9 @@ async function dadosDoDia(dia) {
     q(sb.from('refeicoes').select('id,categoria,origem,foto_caminho,criado_em,itens_refeicao(id,alimento_id,nome_exibido,gramas,unidade,quantidade,nutrientes,ia_confianca,fonte_nutricional)').eq('data', dia).order('criado_em')),
     q(sb.from('treinos').select('*').eq('data', dia).order('criado_em')),
   ]);
+  const resumoGarmin = (await sb.from('garmin_resumos_diarios').select('*').eq('data', dia)).data?.[0] ?? null;
   const itens = refeicoes.flatMap(r => r.itens_refeicao);
-  return { refeicoes, treinos, itens, soma: somarNutrientes(itens.map(i => i.nutrientes)) };
+  return { refeicoes, treinos, resumoGarmin, itens, soma: somarNutrientes(itens.map(i => i.nutrientes)) };
 }
 
 async function telaHoje() {
@@ -137,7 +151,7 @@ async function telaHoje() {
   const p = estado.perfil || {};
   const [d, peso] = await Promise.all([dadosDoDia(estado.dia), pesoAtual(estado.dia)]);
   const t = d.soma.total;
-  const gasto = calcularGasto(p, peso, d.treinos);
+  const gasto = calcularGasto(p, peso, d.treinos, d.resumoGarmin);
   const bal = gasto ? balanco(t.kcal || 0, gasto.total) : null;
   const meta = (v, m, cor, nome, un = 'g') => {
     const pct = m ? Math.min(100, (v || 0) / m * 100) : 0;
@@ -171,6 +185,7 @@ async function telaHoje() {
         <tr><td>Exercícios (calorias ativas)</td><td class="n">${n0(gasto.exercicios)}</td></tr>
         <tr><th>Gasto total estimado</th><th class="n">${n0(gasto.total)}</th></tr>
         <tr><th>${textoBal}</th><th class="n">${bal.saldo > 0 ? '+' : ''}${n0(bal.saldo)}</th></tr></table>
+        ${d.resumoGarmin ? `<p class="pequeno">⌚ Garmin neste dia: total ${n0(d.resumoGarmin.kcal_totais)} kcal · ativas ${n0(d.resumoGarmin.kcal_ativas)} · FC repouso ${d.resumoGarmin.fc_repouso ?? '—'} bpm${p.metodo_gasto !== 'garmin' ? ' (só para comparação; escolha o método Garmin no Perfil para usar este total)' : ''}</p>` : ''}
         <p class="pequeno">${esc(gasto.observacao)} O gasto é uma estimativa (erro típico de ±10%). Peso usado: ${n1(peso)} kg.</p>`
       : '<p class="pequeno">Preencha altura, data de nascimento, sexo e peso no Perfil.</p>'}
     </div>`;
@@ -488,7 +503,12 @@ const TIPOS = { musculacao: 'Musculação', corrida: 'Corrida', natacao: 'Nataç
 async function telaTreinos() {
   $('#titulo').textContent = 'Treinos'; carregando();
   const lista = await q(sb.from('treinos').select('*').order('data', { ascending: false }).order('criado_em', { ascending: false }).limit(60));
-  tela.innerHTML = `<div class="cartao"><h2>Registrar treino (dados do Garmin Connect)</h2>
+  const ultima = (await sb.from('garmin_sincronizacoes').select('*').order('criado_em', { ascending: false }).limit(1)).data?.[0];
+  const garminIds = new Set(lista.filter(t => t.origem === 'garmin').map(t => t.data + t.tipo));
+  tela.innerHTML = `<div class="cartao"><h2>⌚ Garmin</h2>
+    <div class="linha"><button id="g-sinc">🔄 Sincronizar</button><select id="g-dias" class="fixo" style="width:120px"><option value="7">7 dias</option><option value="30">30 dias</option></select></div>
+    <p class="pequeno">${ultima ? `Última sincronização: ${new Date(ultima.criado_em).toLocaleString('pt-BR')} — ${ultima.erro ? esc(ultima.erro) : `${ultima.atividades} atividades e ${ultima.resumos} dias importados`}` : 'Ainda não sincronizado.'}</p></div>
+    <div class="cartao"><h2>Registrar treino manualmente</h2>
     <div class="linha"><div><label>Data</label><input type="date" id="t-data" value="${estado.dia}"></div>
       <div><label>Tipo</label><select id="t-tipo">${Object.entries(TIPOS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div></div>
     <div class="linha"><div><label>Duração (min)</label><input id="t-dur" type="number" inputmode="decimal"></div><div><label>Distância (km)</label><input id="t-dist" type="number" inputmode="decimal"></div></div>
@@ -497,7 +517,7 @@ async function telaTreinos() {
     <label>Descrição (opcional)</label><input id="t-desc" placeholder="ex.: treino A — peito e tríceps">
     <p class="pequeno">No Garmin Connect, abra a atividade → "Calorias". Informe principalmente as <b>calorias ativas</b>: são elas que entram no balanço. As totais incluem o metabolismo basal, que já é contado à parte.</p>
     <button class="grande" id="t-salvar">Salvar treino</button></div>
-    <div class="cartao"><h2>Histórico</h2>${lista.map(t => `<div class="item linha"><div><b>${TIPOS[t.tipo]}</b> · ${dataBR(t.data)}<div class="pequeno">${n0(t.duracao_min)} min${t.distancia_km ? ` · ${n1(t.distancia_km)} km` : ''}${t.fc_media ? ` · FC ${t.fc_media}/${t.fc_max ?? '—'}` : ''} · ativas ${t.kcal_ativas ?? '—'} · totais ${t.kcal_totais ?? '—'} kcal${t.descricao ? ` · ${esc(t.descricao)}` : ''}</div></div>
+    <div class="cartao"><h2>Histórico</h2>${lista.map(t => `<div class="item linha"><div><b>${t.origem === 'garmin' ? '⌚ ' : ''}${TIPOS[t.tipo]}</b> · ${dataBR(t.data)}${t.origem !== 'garmin' && garminIds.has(t.data + t.tipo) ? ' <span class="selo media">possível duplicado do Garmin — não entra no gasto</span>' : ''}<div class="pequeno">${n0(t.duracao_min)} min${t.distancia_km ? ` · ${n1(t.distancia_km)} km` : ''}${t.fc_media ? ` · FC ${t.fc_media}/${t.fc_max ?? '—'}` : ''} · ativas ${t.kcal_ativas ?? '—'} · totais ${t.kcal_totais ?? '—'} kcal${t.descricao ? ` · ${esc(t.descricao)}` : ''}</div></div>
       <button class="fantasma fixo" data-del="${t.id}">🗑️</button></div>`).join('') || '<p class="pequeno">Nenhum treino registrado.</p>'}</div>
     <p class="pequeno">Sincronização automática com o Garmin: a estrutura já está pronta (campo de origem e id da atividade). A Garmin oferece uma API pessoal oficial para seus próprios dados; quando você tiver a chave, ela entra aqui.</p>`;
   const num = id => { const v = $(id).value.replace(',', '.'); return v === '' ? null : Number(v); };
@@ -509,7 +529,19 @@ async function telaTreinos() {
     if (reg.kcal_ativas != null && reg.kcal_totais != null && reg.kcal_ativas > reg.kcal_totais) return aviso('Ativas não podem ser maiores que totais');
     try { await q(sb.from('treinos').insert(reg)); aviso('Treino salvo'); telaTreinos(); } catch (e) { falha(e); }
   };
+  $('#g-sinc').onclick = async () => {
+    $('#g-sinc').disabled = true; $('#g-sinc').textContent = 'Sincronizando…';
+    const r = await sincronizarGarmin(Number($('#g-dias').value));
+    aviso(r.erro ? r.erro : `${r.atividades} atividades e ${r.resumos} dias importados`); telaTreinos().catch(falha);
+  };
   tela.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { if (confirm('Excluir treino?')) { await q(sb.from('treinos').delete().eq('id', b.dataset.del)); telaTreinos(); } });
+}
+
+async function sincronizarGarmin(dias = 7) {
+  const { data, error } = await sb.functions.invoke('sincronizar-garmin', { body: { dias } });
+  if (error) { try { return await error.context.json(); } catch { return { erro: error.message }; } }
+  try { localStorage.setItem('ultimaSincGarmin', String(Date.now())); } catch {}
+  return data;
 }
 
 // ---------------- PESO ----------------
@@ -563,6 +595,7 @@ async function telaSemana(fim = hojeISO()) {
     q(sb.from('treinos').select('*').gte('data', ini).lte('data', fim)),
     q(sb.from('pesos').select('data,peso_kg').lte('data', fim).order('data')),
   ]);
+  const resumos = (await sb.from('garmin_resumos_diarios').select('*').gte('data', ini).lte('data', fim)).data ?? [];
   const p = estado.perfil || {};
   const dias = [], gastos = [];
   for (let k = 0; k < 7; k++) {
@@ -571,7 +604,7 @@ async function telaSemana(fim = hojeISO()) {
     const t = somarNutrientes(itens.map(i => i.nutrientes)).total;
     dias.push({ data: d, kcal: t.kcal || 0, proteina_g: t.proteina_g || 0, carboidrato_g: t.carboidrato_g || 0, gordura_g: t.gordura_g || 0, temRegistro: itens.length > 0 });
     const pesoDia = [...pesos].reverse().find(x => x.data <= d)?.peso_kg ?? p.peso_inicial_kg;
-    const g = calcularGasto(p, pesoDia ? Number(pesoDia) : null, treinos.filter(t => t.data === d));
+    const g = calcularGasto(p, pesoDia ? Number(pesoDia) : null, treinos.filter(t => t.data === d), resumos.find(x => x.data === d));
     if (g) gastos.push({ data: d, total: g.total, exercicios: g.exercicios });
   }
   const r = relatorioSemanal({ dias, gastos, metas: p,
@@ -614,7 +647,7 @@ async function telaPerfil() {
     <p class="pequeno">Peso atual: ${peso ? n1(peso) + ' kg' : '—'} (registre na aba Peso).</p>
     <div class="linha">${sel('objetivo', 'Objetivo', { '': '—', emagrecimento: 'Emagrecimento', manutencao: 'Manutenção', hipertrofia: 'Hipertrofia' })}${campo('treinos_por_semana', 'Treinos por semana')}</div></div>
     <div class="cartao"><h2>Como calcular o gasto</h2>
-    ${sel('metodo_gasto', 'Método', { componentes: 'TMB + dia a dia + calorias ativas do Garmin (recomendado)', fator_total: 'TMB × fator de atividade (não soma treinos)' })}
+    ${sel('metodo_gasto', 'Método', { componentes: 'TMB + dia a dia + calorias ativas dos treinos (recomendado)', garmin: 'Total do dia medido pelo Garmin (requer sincronização)', fator_total: 'TMB × fator de atividade (não soma treinos)' })}
     ${sel('estilo_vida', 'Rotina fora dos treinos', { sedentario: 'Sedentária (sentado a maior parte)', leve: 'Leve (anda um pouco)', moderado: 'Moderada (em pé/andando boa parte)', intenso: 'Intensa (trabalho físico)' })}
     <p class="pequeno">No método recomendado, os treinos entram só pelas calorias ativas, então nada é contado duas vezes.</p></div>
     <div class="cartao"><h2>Metas diárias</h2>
