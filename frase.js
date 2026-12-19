@@ -30,7 +30,7 @@ export function interpretarFrase(frase) {
   const qtdNC = QTD.replace('(', '(?:'), uniNC = UNIDADE_RE.replace(/\((?!\?)/g, '(?:');
   const partes = t.split(new RegExp(`\\s*(?:,(?!\\d)|;|\\n|\\+|\\s(?:e|mais|com)\\s(?=${qtdNC}\\b))\\s*`))
     // separa também "arroz 80 g de batata": nova quantidade+unidade+"de" no meio do trecho começa outro item
-    .flatMap(p => p.split(new RegExp(`\\s(?=${qtdNC}\\s*${uniNC}\\s+de\\s)`)))
+    .flatMap(p => p.split(new RegExp(`\\s(?=${qtdNC}\\s*(?:${uniNC}\\s+)?de\\s)`)))
     .filter(p => p && p.trim() && !/^(e|mais|com)$/.test(p.trim()));
   return partes.map(p => p.trim()).filter(p => p.length > 1).map(original => {
     let s = ` ${original} `, quantidade = null, unidade = null, preparo = null;
@@ -47,7 +47,8 @@ export function interpretarFrase(frase) {
     if (unidade === 'l') { quantidade *= 1000; unidade = 'ml'; }
     for (const [re, nome] of PREPAROS) if (re.test(s)) { preparo = preparo ?? nome; if (nome === 'air fryer') s = s.replace(re, ' '); }
     const alimento = s.replace(RUIDO, ' ').replace(/^\s*(de|do|da)\s+/, '').replace(/\s+/g, ' ').trim();
-    if (quantidade != null && unidade == null) unidade = 'unidade';
+    // número grande sem unidade ("80 de batata") = gramas; pequeno ("2 ovos") = unidades
+    if (quantidade != null && unidade == null) unidade = quantidade >= 10 ? 'g' : 'unidade';
     return { original, alimento, quantidade, unidade, preparo };
   }).filter(i => i.alimento);
 }

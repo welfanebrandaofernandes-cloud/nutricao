@@ -350,8 +350,9 @@ async function telaLancar(categoria) {
   const cat = () => $('#l-cat').value, data = () => $('#l-data').value || estado.dia;
   $('#l-ok').onclick = async () => {
     const texto = $('#l-texto').value.trim(); if (!texto) return aviso('Escreva o que você comeu');
+    const categoriaEscolhida = cat(), dataEscolhida = data();
     carregando('Interpretando…');
-    try { const itens = await resolverFrase(texto); telaConfirmacao({ categoria: cat(), data: data(), origem: 'manual', itens }); }
+    try { const itens = await resolverFrase(texto); telaConfirmacao({ categoria: categoriaEscolhida, data: dataEscolhida, origem: 'manual', itens }); }
     catch (e) { falha(e); telaLancar(categoria); }
   };
   // Áudio: reconhecimento de voz do próprio navegador (Safari/Chrome), em português
