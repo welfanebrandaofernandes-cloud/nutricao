@@ -21,7 +21,7 @@ function falha(e) { console.error(e); aviso('Erro: ' + (e?.message || e)); }
 const carregando = (msg = 'Carregando…') => { tela.innerHTML = `<div class="carregando"><div class="giro"></div>${esc(msg)}</div>`; };
 async function q(promessa) { const { data, error } = await promessa; if (error) throw error; return data; }
 
-const estado = { usuario: null, perfil: null, dia: hojeISO(), aba: 'hoje', cacheAlimentos: new Map() };
+const estado = { recuperando: /type=recovery/.test(location.hash + location.search), usuario: null, perfil: null, dia: hojeISO(), aba: 'hoje', cacheAlimentos: new Map() };
 
 async function alimentoCompleto(id) {
   if (estado.cacheAlimentos.has(id)) return estado.cacheAlimentos.get(id);
@@ -70,7 +70,14 @@ function telaLogin(msg = '') {
     <label>E-mail</label><input id="email" type="email" autocomplete="email">
     <label>Senha</label><input id="senha" type="password" autocomplete="current-password">
     <div class="linha" style="margin-top:12px"><button id="entrar">Entrar</button><button class="secundario" id="cadastrar">Criar conta</button></div>
+    <button class="fantasma" id="esqueci" style="margin-top:6px">Esqueci minha senha</button>
     <p class="pequeno">Sistema de uso pessoal: só o primeiro cadastro é aceito.</p></div>`;
+  $('#esqueci').onclick = async () => {
+    const email = $('#email').value.trim();
+    if (!email) return telaLogin('Digite seu e-mail e toque de novo em "Esqueci minha senha".');
+    const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+    telaLogin(error ? 'Não consegui enviar: ' + error.message : 'Se o e-mail estiver cadastrado, chegará um link para criar uma senha nova. Abra o link neste mesmo aparelho.');
+  };
   $('#entrar').onclick = async () => {
     const { error } = await sb.auth.signInWithPassword({ email: $('#email').value.trim(), password: $('#senha').value });
     if (error) telaLogin(error.message.includes('confirm') ? 'Confirme o e-mail antes de entrar (veja sua caixa de entrada).' : 'E-mail ou senha incorretos.');
@@ -87,13 +94,28 @@ function telaLogin(msg = '') {
 async function iniciar() {
   const { data: { session } } = await sb.auth.getSession();
   if (!session) return telaLogin();
+  if (estado.recuperando) return telaNovaSenha();
   estado.usuario = session.user;
   estado.perfil = (await q(sb.from('perfis').select('*').eq('usuario_id', session.user.id))).at(0) || null;
   $('#abas').classList.remove('oculto');
   ir(perfilCompleto(estado.perfil) ? 'hoje' : 'perfil');
   if (!perfilCompleto(estado.perfil)) aviso('Preencha seu perfil para os cálculos funcionarem.');
 }
-sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_IN' && !estado.usuario) iniciar(); if (ev === 'SIGNED_OUT') { estado.usuario = null; telaLogin(); } });
+function telaNovaSenha(msg = '') {
+  $('#abas').classList.add('oculto'); $('#titulo').textContent = 'Nova senha';
+  tela.innerHTML = `<div class="cartao"><h2>Criar nova senha</h2>${msg ? `<div class="aviso">${esc(msg)}</div>` : ''}
+    <label>Nova senha (mínimo 8 caracteres)</label><input id="nova" type="password" autocomplete="new-password">
+    <button class="grande" id="gravar" style="margin-top:12px">Salvar nova senha</button></div>`;
+  $('#gravar').onclick = async () => {
+    const senha = $('#nova').value;
+    if (senha.length < 8) return telaNovaSenha('A senha precisa ter pelo menos 8 caracteres.');
+    const { error } = await sb.auth.updateUser({ password: senha });
+    if (error) return telaNovaSenha('Não consegui salvar: ' + error.message);
+    aviso('Senha alterada'); estado.recuperando = false; estado.usuario = null; iniciar().catch(falha);
+  };
+}
+sb.auth.onAuthStateChange((ev) => {
+  if (ev === 'PASSWORD_RECOVERY') { estado.recuperando = true; return telaNovaSenha(); } if (ev === 'SIGNED_IN' && !estado.usuario) iniciar(); if (ev === 'SIGNED_OUT') { estado.usuario = null; telaLogin(); } });
 
 // ---------------- HOJE ----------------
 async function dadosDoDia(dia) {
