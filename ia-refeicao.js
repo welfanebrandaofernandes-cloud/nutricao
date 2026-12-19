@@ -39,9 +39,9 @@ export const ESQUEMA_RESPOSTA = {
 /**
  * Monta a instrução enviada junto com a foto.
  * alimentos: [{id, nome}]   porcoes: [{alimento_id, nome, gramas, categoria}]   correcoes: [{ia_nome, ia_gramas, final_nome, final_gramas}]
- * @param {{alimentos: {id:number, nome:string}[], porcoes?: any[], correcoes?: any[], categoria: string}} p
+ * @param {{alimentos: {id:number, nome:string}[], porcoes?: any[], correcoes?: any[], categoria: string, descricao?: string}} p
  */
-export function montarInstrucao({ alimentos, porcoes = [], correcoes = [], categoria }) {
+export function montarInstrucao({ alimentos, porcoes = [], correcoes = [], categoria, descricao = '' }) {
   const lista = alimentos.map(a => `${a.id}|${a.nome}`).join('\n');
   const habitos = porcoes.length
     ? porcoes.map(p => `- ${p.nome}: costuma comer ${p.gramas} g${p.categoria ? ` no(a) ${CATEGORIAS[p.categoria] ?? p.categoria}` : ''}`).join('\n')
@@ -63,7 +63,10 @@ TAREFA
    "Qual o peso aproximado do frango?", "Foi usado óleo no preparo?", "O ovo foi frito ou cozido?", "Quantas colheres de arroz?".
 8. Estimativa visual NÃO é medição: nunca afirme exatidão. Se a foto não for de comida, marque nao_e_comida = true e devolva itens vazios.
 
-PORÇÕES HABITUAIS DO USUÁRIO (use como referência; a foto continua sendo a principal evidência)
+${descricao ? `O USUÁRIO DESCREVEU A REFEIÇÃO (use como verdade para identificar os alimentos, quantidades e preparo; a foto serve para estimar o que ele não informou):
+"${String(descricao).slice(0, 500)}"
+
+` : ''}PORÇÕES HABITUAIS DO USUÁRIO (use como referência; a foto continua sendo a principal evidência)
 ${habitos}
 
 CORREÇÕES RECENTES DO USUÁRIO (indicam se você costuma superestimar ou subestimar)

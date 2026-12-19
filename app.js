@@ -2,6 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js';
 import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js';
 import { CATEGORIAS } from './ia-refeicao.js';
+import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js';
 
 const SUPABASE_URL = 'https://jzmxlycvealakdamqtux.supabase.co';
 const SUPABASE_CHAVE_PUBLICA = 'sb_publishable_hWg_xpkQHeUVkgs5akXtUQ_TJCKiIsu'; // chave pública (protegida por RLS)
@@ -171,7 +172,7 @@ async function telaHoje() {
       <div><div class="rotulo">Exercícios</div><div class="numero">${gasto ? n0(gasto.exercicios) : '—'}</div><div class="pequeno">kcal ativas</div></div>
       <div><div class="rotulo">Saldo</div><div class="numero" style="color:${bal?.situacao === 'deficit' ? 'var(--ok)' : bal?.situacao === 'superavit' ? 'var(--alerta)' : 'inherit'}">${bal ? (bal.saldo > 0 ? '+' : '') + n0(bal.saldo) : '—'}</div><div class="pequeno">kcal</div></div>
     </div></div>
-    <div class="linha" style="margin-bottom:12px"><button id="b-foto">📷 Foto (câmera ou galeria)</button><button class="secundario" id="b-treino">🏃 Registrar treino</button></div>
+    <div class="linha" style="margin-bottom:12px"><button id="b-foto">➕ Lançar refeição</button><button class="secundario" id="b-treino">🏃 Registrar treino</button></div>
     <div class="cartao"><h2>Macronutrientes</h2><div class="grade">
       ${meta(t.proteina_g, p.meta_proteina_g, 'var(--proteina)', 'Proteínas')}
       ${meta(t.carboidrato_g, p.meta_carboidrato_g, 'var(--carbo)', 'Carboidratos')}
@@ -199,7 +200,7 @@ async function telaHoje() {
     html += `<div class="cartao"><div class="linha"><h2 style="margin:0">${nome}</h2><span class="fixo pequeno">${itens.length ? `${n0(s.kcal)} kcal · P ${n0(s.proteina_g)} g` : ''}</span></div>
       ${itens.map(i => `<div class="item linha"><div><div>${esc(i.nome_exibido)}</div><div class="pequeno">${n0(i.quantidade ?? i.gramas)} ${i.unidade || 'g'} · ${n0(i.nutrientes.kcal)} kcal · P ${n1(i.nutrientes.proteina_g)} · C ${n1(i.nutrientes.carboidrato_g)} · G ${n1(i.nutrientes.gordura_g)}</div></div>
         <button class="fantasma fixo" data-editar="${i.id}" data-g="${i.quantidade ?? i.gramas}" data-un="${i.unidade || 'g'}" data-nome="${esc(i.nome_exibido)}">✏️</button><button class="fantasma fixo" data-apagar="${i.id}" data-ref="${i.refeicao_id}">🗑️</button></div>`).join('')}
-      <div class="chips"><button data-add="${cat}">+ Adicionar</button>${refs.length ? `<button data-repetir="${cat}">Repetir em outro dia</button><button data-fav="${cat}">⭐ Favoritar</button>` : ''}<button data-usarfav="${cat}">Usar favorita</button></div></div>`;
+      <div class="chips"><button data-add="${cat}">+ Lançar</button>${refs.length ? `<button data-repetir="${cat}">Repetir em outro dia</button><button data-fav="${cat}">⭐ Favoritar</button>` : ''}<button data-usarfav="${cat}">Usar favorita</button></div></div>`;
   }
 
   const perc = percentuaisReferencia(t, p.sexo || 'M');
@@ -214,7 +215,7 @@ async function telaHoje() {
     <p class="pequeno">* parte dos alimentos não tem esse dado na tabela; o valor real pode ser maior. "sem dado": a TACO não publica esse nutriente (vitaminas D, E, K, B9, B12 e selênio). Referências: ${FONTE_REFERENCIAS}.</p></details></div>`;
   tela.innerHTML = html;
 
-  $('#b-foto').onclick = iniciarFoto;
+  $('#b-foto').onclick = () => telaLancar(estado.dia === hojeISO() ? categoriaPeloHorario() : 'almoco');
   $('#b-treino').onclick = () => ir('treinos');
   tela.querySelectorAll('[data-apagar]').forEach(b => b.onclick = async () => {
     if (!confirm('Excluir este alimento?')) return;
@@ -233,7 +234,7 @@ async function telaHoje() {
     await q(sb.from('itens_refeicao').update({ gramas: paraGramas(v, un, b.dataset.nome), quantidade: v, unidade: un, editado_pelo_usuario: true }).eq('id', b.dataset.editar)).catch(falha);
     telaHoje().catch(falha);
   });
-  tela.querySelectorAll('[data-add]').forEach(b => b.onclick = () => telaConfirmacao({ categoria: b.dataset.add, itens: [], origem: 'manual' }));
+  tela.querySelectorAll('[data-add]').forEach(b => b.onclick = () => telaLancar(b.dataset.add));
   tela.querySelectorAll('[data-repetir]').forEach(b => b.onclick = () => repetirRefeicao(d.refeicoes.filter(r => r.categoria === b.dataset.repetir), b.dataset.repetir));
   tela.querySelectorAll('[data-fav]').forEach(b => b.onclick = () => favoritar(d.refeicoes.filter(r => r.categoria === b.dataset.fav), b.dataset.fav));
   tela.querySelectorAll('[data-usarfav]').forEach(b => b.onclick = () => usarFavorita(b.dataset.usarfav));
@@ -267,15 +268,87 @@ async function usarFavorita(cat) {
   tela.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { await q(sb.from('refeicoes_favoritas').delete().eq('id', b.dataset.del)); usarFavorita(cat); });
 }
 
+// ---------------- LANÇAMENTO RÁPIDO ----------------
+const UNIDADE_IBGE = [[/^ovo|ovos/, 50], [/^pao frances|^pao$/, 50]]; // pesos de 1 unidade da tabela de medidas do IBGE
+async function telaLancar(categoria) {
+  $('#titulo').textContent = 'Lançar refeição'; $('#topo-extra').innerHTML = '';
+  const ontem = somaDias(estado.dia, -1);
+  const [freq, refsOntem] = await Promise.all([
+    q(sb.from('alimentos_frequentes').select('*').eq('categoria', categoria).order('vezes', { ascending: false }).order('ultimo_uso', { ascending: false }).limit(10)),
+    q(sb.from('refeicoes').select('itens_refeicao(alimento_id,nome_exibido,gramas,unidade,quantidade)').eq('data', ontem).eq('categoria', categoria)),
+  ]);
+  const itensOntem = refsOntem.flatMap(r => r.itens_refeicao);
+  tela.innerHTML = `<div class="cartao"><div class="linha"><select id="l-cat">${Object.entries(CATEGORIAS).map(([c, n]) => `<option value="${c}" ${c === categoria ? 'selected' : ''}>${n}</option>`).join('')}</select>
+      <input type="date" id="l-data" value="${estado.dia}" class="fixo" style="width:150px"></div></div>
+    <div class="cartao"><h2>O que você comeu?</h2>
+      <textarea id="l-texto" rows="3" placeholder="ex.: 80 g de arroz, 1 concha de feijão, 170 g de frango grelhado, 80 g de batata na air fryer"></textarea>
+      <button class="grande" id="l-ok" style="margin-top:8px">Interpretar</button>
+      <p class="pequeno">Use g, ml, unidade, fatia, colher, concha… e o preparo (grelhado, frito, cozido, na air fryer). O app aprende as suas correções.</p></div>
+    ${freq.length ? `<div class="cartao"><h2>Seus de sempre — 1 toque</h2><div class="chips">${freq.map((f, k) => `<button data-freq="${k}">${esc(f.nome)} · ${n0(f.ultima_quantidade)} ${f.ultima_unidade || 'g'}</button>`).join('')}</div></div>` : ''}
+    <div class="cartao"><div class="chips">
+      ${itensOntem.length ? `<button id="l-ontem">↻ Repetir ontem (${itensOntem.length} itens)</button>` : ''}
+      <button id="l-busca">🔍 Buscar alimento</button><button id="l-foto">📷 Foto</button></div>
+      <p class="pequeno">Dica: escreva os alimentos acima antes de tocar em Foto — a descrição ajuda a IA a acertar.</p></div>`;
+  const cat = () => $('#l-cat').value, data = () => $('#l-data').value || estado.dia;
+  $('#l-ok').onclick = async () => {
+    const texto = $('#l-texto').value.trim(); if (!texto) return aviso('Escreva o que você comeu');
+    carregando('Interpretando…');
+    try { const itens = await resolverFrase(texto); telaConfirmacao({ categoria: cat(), data: data(), origem: 'manual', itens }); }
+    catch (e) { falha(e); telaLancar(categoria); }
+  };
+  tela.querySelectorAll('[data-freq]').forEach(b => b.onclick = async () => {
+    const f = freq[b.dataset.freq]; b.disabled = true;
+    try { await salvarRefeicao({ data: data(), categoria: cat(), origem: 'repeticao', itens: [{ alimento_id: f.alimento_id, nome_exibido: f.nome, gramas: Number(f.ultimas_gramas), unidade: f.ultima_unidade || 'g', quantidade: Number(f.ultima_quantidade) }] });
+          aviso(`✓ ${f.nome} adicionado`); b.textContent = '✓ ' + b.textContent; } catch (e) { falha(e); b.disabled = false; }
+  });
+  if (itensOntem.length) $('#l-ontem').onclick = async () => {
+    await salvarRefeicao({ data: data(), categoria: cat(), origem: 'repeticao', itens: itensOntem.map(i => ({ alimento_id: i.alimento_id, nome_exibido: i.nome_exibido, gramas: Number(i.gramas), unidade: i.unidade || 'g', quantidade: Number(i.quantidade ?? i.gramas) })) }).catch(falha);
+    aviso('Refeição de ontem repetida'); estado.dia = data(); ir('hoje');
+  };
+  $('#l-busca').onclick = () => telaConfirmacao({ categoria: cat(), data: data(), itens: [], origem: 'manual' });
+  $('#l-foto').onclick = () => iniciarFoto(cat(), $('#l-texto').value.trim());
+}
+
+async function resolverFrase(texto) {
+  const partes = interpretarFrase(texto);
+  if (!partes.length) throw new Error('Não entendi a frase');
+  const chave = p => normalizar(p.alimento + (p.preparo === 'air fryer' ? ' air fryer' : ''));
+  const apelidos = await q(sb.from('apelidos_alimentos').select('termo,alimento_id').in('termo', [...new Set(partes.flatMap(p => [chave(p), normalizar(p.alimento)]))]));
+  const mapa = new Map(apelidos.map(a => [a.termo, a.alimento_id]));
+  return Promise.all(partes.map(async p => {
+    let id = mapa.get(chave(p)) ?? (p.preparo === 'air fryer' ? null : mapa.get(normalizar(p.alimento))), confianca = id ? 'alta' : null, alternativas = [];
+    for (const termo of termosDeBusca(p)) {
+      const r = await buscarAlimentos(termo).catch(() => []);
+      if (r.length && !alternativas.length) alternativas = r.slice(0, 6);
+      if (!id && r[0]?.completo) { id = r[0].id; confianca = 'media'; alternativas = r.slice(0, 6); break; }
+      if (id) break;
+    }
+    const alimento = id ? await alimentoCompleto(id) : null;
+    let gramas = null, unidade = 'g', quantidade = null, medidaTexto = null;
+    if (p.quantidade != null) {
+      if (p.unidade === 'g' || p.unidade === 'ml') { unidade = p.unidade; quantidade = p.quantidade; gramas = paraGramas(quantidade, unidade, alimento?.nome); }
+      else {
+        medidaTexto = `${p.quantidade} ${p.unidade}`;
+        gramas = gramasPelaMedida(p, alimento?.medidas_caseiras || [], densidade(alimento?.nome));
+        if (gramas == null && p.unidade === 'unidade') { const u = UNIDADE_IBGE.find(([re]) => re.test(normalizar(p.alimento))); if (u) gramas = p.quantidade * u[1]; }
+        if (gramas != null) { quantidade = gramas; medidaTexto += ` ≈ ${n0(gramas)} g`; } else medidaTexto += ' — informe os gramas';
+      }
+    }
+    return { nome: p.original, termo: chave(p), alimento, alimento_id: id, gramas, quantidade, unidade, medidaTexto,
+             confianca: alimento ? confianca : 'baixa', preparo: p.preparo, alternativas,
+             observacao: !alimento ? 'Não achei esse alimento exato na tabela: escolha abaixo ou busque. Vou lembrar da sua escolha.' : p.preparo === 'air fryer' ? 'Air fryer: usada a versão assada (sem óleo de fritura).' : '' };
+  }));
+}
+
 // ---------------- FOTO ----------------
 function categoriaPeloHorario() {
   const h = new Date().getHours();
   return h < 9 ? 'cafe_da_manha' : h < 11 ? 'lanche_da_manha' : h < 15 ? 'almoco' : h < 18 ? 'lanche_da_tarde' : h < 21 ? 'jantar' : 'ceia';
 }
-function iniciarFoto() {
+function iniciarFoto(categoria = null, descricao = '') {
   const entrada = $('#entrada-foto');
   entrada.value = '';
-  entrada.onchange = () => entrada.files[0] && processarFoto(entrada.files[0]).catch(e => { falha(e); ir('hoje'); });
+  entrada.onchange = () => entrada.files[0] && processarFoto(entrada.files[0], categoria, descricao).catch(e => { falha(e); ir('hoje'); });
   entrada.click();
 }
 async function reduzirImagem(arquivo, max = 1024) {
@@ -287,16 +360,16 @@ async function reduzirImagem(arquivo, max = 1024) {
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
   return new Promise(res => c.toBlob(res, "image/jpeg", 0.8));
 }
-async function processarFoto(arquivo) {
+async function processarFoto(arquivo, categoriaEscolhida = null, descricao = '') {
   $('#titulo').textContent = 'Analisando foto';
   carregando('Reduzindo e enviando a foto…');
   const blob = await reduzirImagem(arquivo);
   const caminho = `${estado.usuario.id}/${estado.dia}-${crypto.randomUUID()}.jpg`;
   await q(sb.storage.from('fotos-refeicoes').upload(caminho, blob, { contentType: 'image/jpeg' }));
   const urlPrevia = URL.createObjectURL(blob);
-  const categoria = estado.dia === hojeISO() ? categoriaPeloHorario() : 'almoco';
+  const categoria = categoriaEscolhida || (estado.dia === hojeISO() ? categoriaPeloHorario() : 'almoco');
   carregando('A IA está identificando os alimentos… (10 a 30 segundos)');
-  const { data, error } = await sb.functions.invoke('analisar-refeicao', { body: { foto_caminho: caminho, categoria } });
+  const { data, error } = await sb.functions.invoke('analisar-refeicao', { body: { foto_caminho: caminho, categoria, descricao } });
   if (error) {
     let msg = error.message;
     try { msg = (await error.context.json()).erro || msg; } catch {}
@@ -324,13 +397,15 @@ async function telaConfirmacao(ctx) {
       return `<div class="item" data-k="${k}">
         <div class="linha"><div><b>${esc(it.ia?.nome || it.nome || 'Alimento')}</b> ${it.confianca ? `<span class="selo ${it.confianca}">confiança ${it.confianca === 'media' ? 'média' : it.confianca}</span>` : ''}</div>
           <button class="fantasma fixo" data-remover="${k}">✕</button></div>
+        ${it.medidaTexto ? `<div class="pequeno">Você escreveu: ${esc(it.medidaTexto)}</div>` : ''}
         ${it.ia?.gramas ? `<div class="pequeno">IA estimou ${it.ia.gramas} g${it.gramas_min && it.gramas_max ? ` (entre ${it.gramas_min} e ${it.gramas_max} g)` : ''} · preparo: ${esc(it.preparo || '—')}</div>` : ''}
         ${it.observacao ? `<div class="pequeno">${esc(it.observacao)}</div>` : ''}
         <label>Alimento na tabela</label>
         <button class="secundario" style="width:100%;text-align:left" data-trocar="${k}">${it.alimento ? esc(it.alimento.nome) : '⚠️ Escolher alimento'}</button>
-        ${!it.alimento && it.alternativas?.length ? `<div class="chips">${it.alternativas.slice(0, 5).map(a => `<button data-alt="${k}" data-id="${a.id}">${esc(a.nome)}</button>`).join('')}</div>` : ''}
+        ${it.alternativas?.length ? `<div class="pequeno" style="margin-top:4px">${it.alimento ? 'Trocar por:' : 'Escolha:'}</div><div class="chips">${it.alternativas.filter(a => a.id !== it.alimento?.id).slice(0, 5).map(a => `<button data-alt="${k}" data-id="${a.id}">${esc(a.nome)}</button>`).join('')}</div>` : ''}
         <label>Quantidade</label>
         <div class="linha"><input type="number" inputmode="decimal" min="1" max="5000" value="${it.quantidade ?? it.gramas ?? ''}" data-qtd="${k}" placeholder="informe">
+          <button class="secundario fixo" data-menos="${k}" style="padding:8px 12px">−</button><button class="secundario fixo" data-mais="${k}" style="padding:8px 12px">+</button>
           <select class="fixo" data-un="${k}" style="width:76px"><option value="g" ${(it.unidade || 'g') === 'g' ? 'selected' : ''}>g</option><option value="ml" ${it.unidade === 'ml' ? 'selected' : ''}>ml</option></select>
           <label class="fixo pequeno" style="margin:0"><input type="checkbox" data-habitual="${k}" ${it.salvarHabitual ? 'checked' : ''} style="width:auto;min-height:auto"> porção habitual</label></div>
         <div class="chips">
@@ -367,6 +442,9 @@ async function telaConfirmacao(ctx) {
     $('#data-ref').onchange = e => ctx.data = e.target.value;
     const recalc = it => { it.gramas = paraGramas(it.quantidade, it.unidade || 'g', it.alimento?.nome); };
     tela.querySelectorAll('[data-qtd]').forEach(inp => inp.onchange = () => { const it = ctx.itens[inp.dataset.qtd]; const v = Number(inp.value.replace(',', '.')); it.quantidade = v > 0 ? v : null; recalc(it); desenhar(); });
+    const passo = (k, d) => { const it = ctx.itens[k]; it.quantidade = Math.max(5, (Number(it.quantidade ?? it.gramas) || 0) + d); it.gramas = paraGramas(it.quantidade, it.unidade || 'g', it.alimento?.nome); desenhar(); };
+    tela.querySelectorAll('[data-menos]').forEach(b => b.onclick = () => passo(b.dataset.menos, -10));
+    tela.querySelectorAll('[data-mais]').forEach(b => b.onclick = () => passo(b.dataset.mais, 10));
     tela.querySelectorAll('select[data-un]').forEach(sel => sel.onchange = () => { const it = ctx.itens[sel.dataset.un]; it.unidade = sel.value;
       if (it.gramas > 0) it.quantidade = sel.value === 'ml' ? Math.round(it.gramas / densidade(it.alimento?.nome)) : it.gramas; recalc(it); desenhar(); });
     tela.querySelectorAll('[data-habitual]').forEach(c => c.onchange = () => ctx.itens[c.dataset.habitual].salvarHabitual = c.checked);
@@ -382,6 +460,8 @@ async function telaConfirmacao(ctx) {
       try {
         await salvarRefeicao({ data: ctx.data || estado.dia, categoria: ctx.categoria, origem: ctx.origem, fotoCaminho: ctx.fotoCaminho, ia: ctx.ia,
           itens: ctx.itens.map(i => ({ alimento_id: i.alimento.id, nome_exibido: i.alimento.nome, gramas: i.gramas, unidade: i.unidade || 'g', quantidade: i.quantidade ?? i.gramas, ia: i.ia, salvarHabitual: i.salvarHabitual })) });
+        const aprender = ctx.itens.filter(i => i.termo && i.alimento).map(i => ({ usuario_id: estado.usuario.id, termo: i.termo, alimento_id: i.alimento.id, atualizado_em: new Date().toISOString() }));
+        if (aprender.length) await sb.from('apelidos_alimentos').upsert(aprender, { onConflict: 'usuario_id,termo' });
         aviso('Refeição salva'); estado.dia = ctx.data || estado.dia; ir('hoje');
       } catch (e) { falha(e); $('#salvar').disabled = false; }
     };
