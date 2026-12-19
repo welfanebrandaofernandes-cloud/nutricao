@@ -261,14 +261,14 @@ function iniciarFoto() {
   entrada.onchange = () => entrada.files[0] && processarFoto(entrada.files[0]).catch(e => { falha(e); ir('hoje'); });
   entrada.click();
 }
-async function reduzirImagem(arquivo, max = 1280) {
+async function reduzirImagem(arquivo, max = 1024) {
   const bmp = await createImageBitmap(arquivo).catch(() => null);
   let img = bmp;
   if (!img) { img = new Image(); img.src = URL.createObjectURL(arquivo); await img.decode(); }
   const escala = Math.min(1, max / Math.max(img.width, img.height));
   const c = document.createElement('canvas'); c.width = Math.round(img.width * escala); c.height = Math.round(img.height * escala);
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-  return new Promise(res => c.toBlob(res, 'image/jpeg', 0.85));
+  return new Promise(res => c.toBlob(res, "image/jpeg", 0.8));
 }
 async function processarFoto(arquivo) {
   $('#titulo').textContent = 'Analisando foto';
