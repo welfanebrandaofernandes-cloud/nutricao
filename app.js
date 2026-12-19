@@ -339,7 +339,8 @@ async function telaLancar(categoria) {
       <input type="date" id="l-data" value="${estado.dia}" class="fixo" style="width:150px"></div></div>
     <div class="cartao"><h2>O que você comeu?</h2>
       <textarea id="l-texto" rows="3" placeholder="ex.: 80 g de arroz, 1 concha de feijão, 170 g de frango grelhado, 80 g de batata na air fryer"></textarea>
-      <button class="grande" id="l-ok" style="margin-top:8px">Interpretar</button>
+      <div class="linha" style="margin-top:8px"><button class="secundario fixo" id="l-mic" style="width:64px;font-size:22px" aria-label="Falar">🎤</button><button class="grande" id="l-ok">Interpretar</button></div>
+      <p class="pequeno oculto" id="l-ouvindo">🔴 Ouvindo… fale os alimentos e toque no 🎤 de novo para terminar.</p>
       <p class="pequeno">Use g, ml, unidade, fatia, colher, concha… e o preparo (grelhado, frito, cozido, na air fryer). O app aprende as suas correções.</p></div>
     ${freq.length ? `<div class="cartao"><h2>Seus de sempre — 1 toque</h2><div class="chips">${freq.map((f, k) => `<button data-freq="${k}">${esc(f.nome)} · ${n0(f.ultima_quantidade)} ${f.ultima_unidade || 'g'}</button>`).join('')}</div></div>` : ''}
     <div class="cartao"><div class="chips">
@@ -352,6 +353,19 @@ async function telaLancar(categoria) {
     carregando('Interpretando…');
     try { const itens = await resolverFrase(texto); telaConfirmacao({ categoria: cat(), data: data(), origem: 'manual', itens }); }
     catch (e) { falha(e); telaLancar(categoria); }
+  };
+  // Áudio: reconhecimento de voz do próprio navegador (Safari/Chrome), em português
+  const Reconhecedor = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let rec = null;
+  $('#l-mic').onclick = () => {
+    if (!Reconhecedor) return aviso('Use o microfone do teclado do iPhone (🎤) na caixa de texto');
+    if (rec) { rec.stop(); return; }
+    rec = new Reconhecedor(); rec.lang = 'pt-BR'; rec.interimResults = true; rec.continuous = true;
+    const antes = $('#l-texto').value.trim();
+    rec.onresult = e => { $('#l-texto').value = [antes, [...e.results].map(r => r[0].transcript).join(' ')].filter(Boolean).join(', '); };
+    rec.onerror = e => { aviso(e.error === 'not-allowed' ? 'Permita o microfone para este site nos Ajustes' : 'Não consegui ouvir; tente de novo'); };
+    rec.onend = () => { rec = null; $('#l-ouvindo').classList.add('oculto'); $('#l-mic').textContent = '🎤'; if ($('#l-texto').value.trim()) $('#l-ok').click(); };
+    $('#l-ouvindo').classList.remove('oculto'); $('#l-mic').textContent = '⏹'; rec.start();
   };
   tela.querySelectorAll('[data-freq]').forEach(b => b.onclick = async () => {
     const f = freq[b.dataset.freq]; b.disabled = true;
