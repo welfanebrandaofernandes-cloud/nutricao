@@ -1,0 +1,555 @@
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS } from './nutrientes.js';
+import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js';
+import { CATEGORIAS } from './ia-refeicao.js';
+
+const SUPABASE_URL = 'https://jzmxlycvealakdamqtux.supabase.co';
+const SUPABASE_CHAVE_PUBLICA = 'sb_publishable_hWg_xpkQHeUVkgs5akXtUQ_TJCKiIsu'; // chave pública (protegida por RLS)
+const sb = createClient(SUPABASE_URL, SUPABASE_CHAVE_PUBLICA);
+
+// ---------------- utilidades ----------------
+const $ = s => document.querySelector(s);
+const tela = $('#tela');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const n0 = v => v == null ? '—' : Math.round(v).toLocaleString('pt-BR');
+const n1 = v => v == null ? '—' : (Math.round(v * 10) / 10).toLocaleString('pt-BR');
+const hojeISO = () => new Date().toLocaleDateString('en-CA');
+const somaDias = (iso, d) => { const x = new Date(iso + 'T12:00:00'); x.setDate(x.getDate() + d); return x.toLocaleDateString('en-CA'); };
+const dataBR = iso => new Date(iso + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
+function aviso(msg) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), 2600); }
+function falha(e) { console.error(e); aviso('Erro: ' + (e?.message || e)); }
+const carregando = (msg = 'Carregando…') => { tela.innerHTML = `<div class="carregando"><div class="giro"></div>${esc(msg)}</div>`; };
+async function q(promessa) { const { data, error } = await promessa; if (error) throw error; return data; }
+
+const estado = { usuario: null, perfil: null, dia: hojeISO(), aba: 'hoje', cacheAlimentos: new Map() };
+
+async function alimentoCompleto(id) {
+  if (estado.cacheAlimentos.has(id)) return estado.cacheAlimentos.get(id);
+  const a = await q(sb.from('alimentos').select('id,nome,preparo,fonte,referencia,nutrientes,tracos,medidas_caseiras(medida,gramas,descricao)').eq('id', id).single());
+  estado.cacheAlimentos.set(id, a); return a;
+}
+async function buscarAlimentos(termo) {
+  if (!termo || termo.trim().length < 2) return [];
+  return q(sb.rpc('buscar_alimentos', { termo: termo.trim(), limite: 20 }));
+}
+
+// ---------------- perfil e gasto ----------------
+async function pesoAtual(ate = hojeISO()) {
+  const r = await q(sb.from('pesos').select('peso_kg,data').lte('data', ate).order('data', { ascending: false }).limit(1));
+  return r[0] ? Number(r[0].peso_kg) : (estado.perfil?.peso_inicial_kg ? Number(estado.perfil.peso_inicial_kg) : null);
+}
+function perfilCompleto(p) { return p && p.altura_cm && p.data_nascimento && p.sexo; }
+function calcularTmb(p, peso) {
+  if (!perfilCompleto(p) || !peso) return null;
+  return tmb({ pesoKg: peso, alturaCm: Number(p.altura_cm), idade: idadeEmAnos(p.data_nascimento), sexo: p.sexo, gorduraPct: p.gordura_pct ? Number(p.gordura_pct) : null });
+}
+function calcularGasto(p, peso, treinos) {
+  const t = calcularTmb(p, peso); if (!t) return null;
+  const tps = Number(p.treinos_por_semana) || 0;
+  const fatorTotal = tps === 0 ? 'sedentario' : tps <= 3 ? 'leve' : tps <= 5 ? 'moderado' : tps <= 7 ? 'intenso' : 'muito_intenso';
+  const g = gastoDoDia({ tmbKcal: t.kcal, metodo: p.metodo_gasto, estiloVida: p.estilo_vida, fatorTotal, treinos });
+  return { ...g, formula: t.formula };
+}
+
+// ---------------- navegação ----------------
+const telas = { hoje: telaHoje, treinos: telaTreinos, foto: iniciarFoto, peso: telaPeso, semana: telaSemana, perfil: telaPerfil };
+document.querySelectorAll('#abas button').forEach(b => b.onclick = () => ir(b.dataset.aba));
+function ir(aba) {
+  if (aba === 'foto') return iniciarFoto();
+  estado.aba = aba;
+  document.querySelectorAll('#abas button').forEach(b => b.classList.toggle('ativa', b.dataset.aba === aba));
+  $('#topo-extra').innerHTML = '';
+  telas[aba]().catch(falha);
+}
+
+// ---------------- login ----------------
+function telaLogin(msg = '') {
+  $('#abas').classList.add('oculto'); $('#titulo').textContent = 'Nutrição';
+  tela.innerHTML = `<div class="cartao"><h2>Entrar</h2>
+    ${msg ? `<div class="aviso">${esc(msg)}</div>` : ''}
+    <label>E-mail</label><input id="email" type="email" autocomplete="email">
+    <label>Senha</label><input id="senha" type="password" autocomplete="current-password">
+    <div class="linha" style="margin-top:12px"><button id="entrar">Entrar</button><button class="secundario" id="cadastrar">Criar conta</button></div>
+    <p class="pequeno">Sistema de uso pessoal: só o primeiro cadastro é aceito.</p></div>`;
+  $('#entrar').onclick = async () => {
+    const { error } = await sb.auth.signInWithPassword({ email: $('#email').value.trim(), password: $('#senha').value });
+    if (error) telaLogin(error.message.includes('confirm') ? 'Confirme o e-mail antes de entrar (veja sua caixa de entrada).' : 'E-mail ou senha incorretos.');
+  };
+  $('#cadastrar').onclick = async () => {
+    const senha = $('#senha').value;
+    if (senha.length < 8) return telaLogin('A senha precisa ter pelo menos 8 caracteres.');
+    const { data, error } = await sb.auth.signUp({ email: $('#email').value.trim(), password: senha, options: { emailRedirectTo: location.origin + location.pathname } });
+    if (error) return telaLogin(error.message.includes('Database error') ? 'Cadastro fechado: este sistema já tem dono.' : error.message);
+    telaLogin(data.session ? '' : 'Conta criada. Abra o link de confirmação enviado ao seu e-mail e depois entre aqui.');
+  };
+}
+
+async function iniciar() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) return telaLogin();
+  estado.usuario = session.user;
+  estado.perfil = (await q(sb.from('perfis').select('*').eq('usuario_id', session.user.id))).at(0) || null;
+  $('#abas').classList.remove('oculto');
+  ir(perfilCompleto(estado.perfil) ? 'hoje' : 'perfil');
+  if (!perfilCompleto(estado.perfil)) aviso('Preencha seu perfil para os cálculos funcionarem.');
+}
+sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_IN' && !estado.usuario) iniciar(); if (ev === 'SIGNED_OUT') { estado.usuario = null; telaLogin(); } });
+
+// ---------------- HOJE ----------------
+async function dadosDoDia(dia) {
+  const [refeicoes, treinos] = await Promise.all([
+    q(sb.from('refeicoes').select('id,categoria,origem,foto_caminho,criado_em,itens_refeicao(id,alimento_id,nome_exibido,gramas,nutrientes,ia_confianca,fonte_nutricional)').eq('data', dia).order('criado_em')),
+    q(sb.from('treinos').select('*').eq('data', dia).order('criado_em')),
+  ]);
+  const itens = refeicoes.flatMap(r => r.itens_refeicao);
+  return { refeicoes, treinos, itens, soma: somarNutrientes(itens.map(i => i.nutrientes)) };
+}
+
+async function telaHoje() {
+  $('#titulo').textContent = estado.dia === hojeISO() ? 'Hoje' : dataBR(estado.dia);
+  $('#topo-extra').innerHTML = `<button class="fantasma" id="ant">◀</button><input type="date" id="dia" value="${estado.dia}" style="width:150px"><button class="fantasma" id="prox">▶</button>`;
+  $('#ant').onclick = () => { estado.dia = somaDias(estado.dia, -1); telaHoje().catch(falha); };
+  $('#prox').onclick = () => { estado.dia = somaDias(estado.dia, 1); telaHoje().catch(falha); };
+  $('#dia').onchange = e => { estado.dia = e.target.value || hojeISO(); telaHoje().catch(falha); };
+  carregando();
+  const p = estado.perfil || {};
+  const [d, peso] = await Promise.all([dadosDoDia(estado.dia), pesoAtual(estado.dia)]);
+  const t = d.soma.total;
+  const gasto = calcularGasto(p, peso, d.treinos);
+  const bal = gasto ? balanco(t.kcal || 0, gasto.total) : null;
+  const meta = (v, m, cor, nome, un = 'g') => {
+    const pct = m ? Math.min(100, (v || 0) / m * 100) : 0;
+    const falta = m ? Math.max(0, m - (v || 0)) : null;
+    return `<div><div class="rotulo">${nome}</div><div><b>${n0(v)}</b>${m ? ` / ${m} ${un}` : ` ${un}`}</div>
+      <div class="barra"><i style="width:${pct}%;background:${cor}"></i></div>
+      <div class="pequeno">${m ? (falta > 0 ? `faltam ${n0(falta)} ${un}` : 'meta atingida') : 'sem meta'}</div></div>`;
+  };
+  const textoBal = !bal ? 'Complete o perfil para calcular.' :
+    bal.situacao === 'deficit' ? `Déficit estimado de ${n0(-bal.saldo)} kcal` : bal.situacao === 'superavit' ? `Superávit estimado de ${n0(bal.saldo)} kcal` : 'Próximo da manutenção';
+
+  let html = `<div class="cartao"><div class="grade">
+      <div><div class="rotulo">Consumidas</div><div class="numero">${n0(t.kcal || 0)}</div><div class="pequeno">kcal</div></div>
+      <div><div class="rotulo">Restantes</div><div class="numero">${p.meta_kcal ? n0(p.meta_kcal - (t.kcal || 0)) : '—'}</div><div class="pequeno">meta ${p.meta_kcal ? n0(p.meta_kcal) : '—'} kcal</div></div>
+      <div><div class="rotulo">Exercícios</div><div class="numero">${gasto ? n0(gasto.exercicios) : '—'}</div><div class="pequeno">kcal ativas</div></div>
+      <div><div class="rotulo">Saldo</div><div class="numero" style="color:${bal?.situacao === 'deficit' ? 'var(--ok)' : bal?.situacao === 'superavit' ? 'var(--alerta)' : 'inherit'}">${bal ? (bal.saldo > 0 ? '+' : '') + n0(bal.saldo) : '—'}</div><div class="pequeno">kcal</div></div>
+    </div></div>
+    <div class="linha" style="margin-bottom:12px"><button id="b-foto">📷 Fotografar refeição</button><button class="secundario" id="b-treino">🏃 Registrar treino</button></div>
+    <div class="cartao"><h2>Macronutrientes</h2><div class="grade">
+      ${meta(t.proteina_g, p.meta_proteina_g, 'var(--proteina)', 'Proteínas')}
+      ${meta(t.carboidrato_g, p.meta_carboidrato_g, 'var(--carbo)', 'Carboidratos')}
+      ${meta(t.gordura_g, p.meta_gordura_g, 'var(--gordura)', 'Gorduras')}
+      ${meta(t.fibra_g, p.meta_fibra_g, 'var(--fibra)', 'Fibras')}
+    </div>
+    <p class="pequeno">Saturadas: ${n1(t.gordura_saturada_g)} g · Trans: ${n1(t.gordura_trans_g)} g${d.soma.itensSemDado.gordura_trans_g ? ` (sem dado em ${d.soma.itensSemDado.gordura_trans_g} itens)` : ''}</p></div>
+    <div class="cartao"><h2>Balanço calórico</h2>
+      ${gasto ? `<table>
+        <tr><td>Calorias ingeridas</td><td class="n">${n0(t.kcal || 0)}</td></tr>
+        <tr><td>Metabolismo basal (${gasto.formula})</td><td class="n">${n0(gasto.tmb)}</td></tr>
+        <tr><td>${gasto.metodo === 'componentes' ? 'Dia a dia (fora dos treinos)' : 'Atividade (fator total, já inclui treinos)'}</td><td class="n">${n0(gasto.diaADia)}</td></tr>
+        <tr><td>Exercícios (calorias ativas)</td><td class="n">${n0(gasto.exercicios)}</td></tr>
+        <tr><th>Gasto total estimado</th><th class="n">${n0(gasto.total)}</th></tr>
+        <tr><th>${textoBal}</th><th class="n">${bal.saldo > 0 ? '+' : ''}${n0(bal.saldo)}</th></tr></table>
+        <p class="pequeno">${esc(gasto.observacao)} O gasto é uma estimativa (erro típico de ±10%). Peso usado: ${n1(peso)} kg.</p>`
+      : '<p class="pequeno">Preencha altura, data de nascimento, sexo e peso no Perfil.</p>'}
+    </div>`;
+
+  for (const [cat, nome] of Object.entries(CATEGORIAS)) {
+    const refs = d.refeicoes.filter(r => r.categoria === cat);
+    const itens = refs.flatMap(r => r.itens_refeicao.map(i => ({ ...i, refeicao_id: r.id })));
+    const s = somarNutrientes(itens.map(i => i.nutrientes)).total;
+    html += `<div class="cartao"><div class="linha"><h2 style="margin:0">${nome}</h2><span class="fixo pequeno">${itens.length ? `${n0(s.kcal)} kcal · P ${n0(s.proteina_g)} g` : ''}</span></div>
+      ${itens.map(i => `<div class="item linha"><div><div>${esc(i.nome_exibido)}</div><div class="pequeno">${n0(i.gramas)} g · ${n0(i.nutrientes.kcal)} kcal · P ${n1(i.nutrientes.proteina_g)} · C ${n1(i.nutrientes.carboidrato_g)} · G ${n1(i.nutrientes.gordura_g)}</div></div>
+        <button class="fantasma fixo" data-editar="${i.id}" data-g="${i.gramas}">✏️</button><button class="fantasma fixo" data-apagar="${i.id}" data-ref="${i.refeicao_id}">🗑️</button></div>`).join('')}
+      <div class="chips"><button data-add="${cat}">+ Adicionar</button>${refs.length ? `<button data-repetir="${cat}">Repetir em outro dia</button><button data-fav="${cat}">⭐ Favoritar</button>` : ''}<button data-usarfav="${cat}">Usar favorita</button></div></div>`;
+  }
+
+  const perc = percentuaisReferencia(t, p.sexo || 'M');
+  html += `<div class="cartao"><details><summary>Vitaminas e minerais</summary>
+    <table><tr><th>Nutriente</th><th class="n">Ingerido</th><th class="n">Ref.</th><th class="n">%</th></tr>
+    ${NUTRIENTES.filter(x => perc[x.chave]).map(x => {
+      const r = perc[x.chave], semDado = d.soma.itensSemDado[x.chave];
+      const valor = r.ingerido == null ? (d.itens.length ? 'sem dado' : '—') : n1(r.ingerido) + (semDado ? '*' : '');
+      return `<tr><td>${x.rotulo}${r.limite ? ' (limite)' : ''}</td><td class="n">${valor} ${r.ingerido == null ? '' : x.unidade}</td><td class="n">${n1(r.referencia)}</td>
+        <td class="n" style="color:${r.percentual == null ? 'inherit' : r.limite ? (r.percentual > 100 ? 'var(--erro)' : 'inherit') : r.percentual < 50 ? 'var(--alerta)' : 'var(--ok)'}">${r.percentual == null ? '—' : r.percentual + '%'}</td></tr>`;
+    }).join('')}</table>
+    <p class="pequeno">* parte dos alimentos não tem esse dado na tabela; o valor real pode ser maior. "sem dado": a TACO não publica esse nutriente (vitaminas D, E, K, B9, B12 e selênio). Referências: ${FONTE_REFERENCIAS}.</p></details></div>`;
+  tela.innerHTML = html;
+
+  $('#b-foto').onclick = iniciarFoto;
+  $('#b-treino').onclick = () => ir('treinos');
+  tela.querySelectorAll('[data-apagar]').forEach(b => b.onclick = async () => {
+    if (!confirm('Excluir este alimento?')) return;
+    try {
+      await q(sb.from('itens_refeicao').delete().eq('id', b.dataset.apagar));
+      const restantes = await q(sb.from('itens_refeicao').select('id').eq('refeicao_id', b.dataset.ref).limit(1));
+      if (!restantes.length) await q(sb.from('refeicoes').delete().eq('id', b.dataset.ref));
+    } catch (e) { falha(e); }
+    telaHoje().catch(falha);
+  });
+  tela.querySelectorAll('[data-editar]').forEach(b => b.onclick = async () => {
+    const g = prompt('Nova quantidade em gramas:', b.dataset.g);
+    if (g == null) return; const v = Number(String(g).replace(',', '.'));
+    if (!(v > 0 && v <= 5000)) return aviso('Quantidade inválida');
+    await q(sb.from('itens_refeicao').update({ gramas: v, editado_pelo_usuario: true }).eq('id', b.dataset.editar)).catch(falha);
+    telaHoje().catch(falha);
+  });
+  tela.querySelectorAll('[data-add]').forEach(b => b.onclick = () => telaConfirmacao({ categoria: b.dataset.add, itens: [], origem: 'manual' }));
+  tela.querySelectorAll('[data-repetir]').forEach(b => b.onclick = () => repetirRefeicao(d.refeicoes.filter(r => r.categoria === b.dataset.repetir), b.dataset.repetir));
+  tela.querySelectorAll('[data-fav]').forEach(b => b.onclick = () => favoritar(d.refeicoes.filter(r => r.categoria === b.dataset.fav), b.dataset.fav));
+  tela.querySelectorAll('[data-usarfav]').forEach(b => b.onclick = () => usarFavorita(b.dataset.usarfav));
+}
+
+async function repetirRefeicao(refs, cat) {
+  const destino = prompt('Repetir para qual data? (AAAA-MM-DD)', hojeISO());
+  if (!destino || !/^\d{4}-\d{2}-\d{2}$/.test(destino)) return;
+  const itens = refs.flatMap(r => r.itens_refeicao).map(i => ({ alimento_id: i.alimento_id, nome_exibido: i.nome_exibido, gramas: Number(i.gramas) }));
+  await salvarRefeicao({ data: destino, categoria: cat, origem: 'repeticao', itens });
+  aviso('Refeição repetida'); telaHoje().catch(falha);
+}
+async function favoritar(refs, cat) {
+  const nome = prompt('Nome da refeição favorita:', CATEGORIAS[cat]);
+  if (!nome) return;
+  const itens = refs.flatMap(r => r.itens_refeicao).map(i => ({ alimento_id: i.alimento_id, nome_exibido: i.nome_exibido, gramas: Number(i.gramas) }));
+  await q(sb.from('refeicoes_favoritas').insert({ nome, categoria: cat, itens })).catch(falha);
+  aviso('Favorita salva');
+}
+async function usarFavorita(cat) {
+  const favs = await q(sb.from('refeicoes_favoritas').select('*').order('criado_em', { ascending: false }));
+  if (!favs.length) return aviso('Nenhuma favorita ainda');
+  tela.innerHTML = `<div class="cartao"><h2>Favoritas → ${CATEGORIAS[cat]}</h2>${favs.map(f => `<div class="item linha"><div><b>${esc(f.nome)}</b><div class="pequeno">${f.itens.map(i => `${esc(i.nome_exibido)} ${i.gramas} g`).join(', ')}</div></div>
+    <button class="fixo" data-usar="${f.id}">Usar</button><button class="fantasma fixo" data-del="${f.id}">🗑️</button></div>`).join('')}
+    <button class="secundario grande" id="voltar" style="margin-top:10px">Voltar</button></div>`;
+  $('#voltar').onclick = () => ir('hoje');
+  tela.querySelectorAll('[data-usar]').forEach(b => b.onclick = () => {
+    const f = favs.find(x => x.id == b.dataset.usar);
+    telaConfirmacao({ categoria: cat, origem: 'favorita', itens: f.itens.map(i => ({ nome: i.nome_exibido, alimento_id: i.alimento_id, gramas: i.gramas, confianca: null })) });
+  });
+  tela.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { await q(sb.from('refeicoes_favoritas').delete().eq('id', b.dataset.del)); usarFavorita(cat); });
+}
+
+// ---------------- FOTO ----------------
+function categoriaPeloHorario() {
+  const h = new Date().getHours();
+  return h < 9 ? 'cafe_da_manha' : h < 11 ? 'lanche_da_manha' : h < 15 ? 'almoco' : h < 18 ? 'lanche_da_tarde' : h < 21 ? 'jantar' : 'ceia';
+}
+function iniciarFoto() {
+  const entrada = $('#entrada-foto');
+  entrada.value = '';
+  entrada.onchange = () => entrada.files[0] && processarFoto(entrada.files[0]).catch(e => { falha(e); ir('hoje'); });
+  entrada.click();
+}
+async function reduzirImagem(arquivo, max = 1280) {
+  const bmp = await createImageBitmap(arquivo).catch(() => null);
+  let img = bmp;
+  if (!img) { img = new Image(); img.src = URL.createObjectURL(arquivo); await img.decode(); }
+  const escala = Math.min(1, max / Math.max(img.width, img.height));
+  const c = document.createElement('canvas'); c.width = Math.round(img.width * escala); c.height = Math.round(img.height * escala);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return new Promise(res => c.toBlob(res, 'image/jpeg', 0.85));
+}
+async function processarFoto(arquivo) {
+  $('#titulo').textContent = 'Analisando foto';
+  carregando('Reduzindo e enviando a foto…');
+  const blob = await reduzirImagem(arquivo);
+  const caminho = `${estado.usuario.id}/${estado.dia}-${crypto.randomUUID()}.jpg`;
+  await q(sb.storage.from('fotos-refeicoes').upload(caminho, blob, { contentType: 'image/jpeg' }));
+  const urlPrevia = URL.createObjectURL(blob);
+  const categoria = estado.dia === hojeISO() ? categoriaPeloHorario() : 'almoco';
+  carregando('A IA está identificando os alimentos… (10 a 30 segundos)');
+  const { data, error } = await sb.functions.invoke('analisar-refeicao', { body: { foto_caminho: caminho, categoria } });
+  if (error) {
+    let msg = error.message;
+    try { msg = (await error.context.json()).erro || msg; } catch {}
+    tela.innerHTML = `<div class="cartao"><img class="foto-previa" src="${urlPrevia}"><div class="erro">${esc(msg)}</div>
+      <div class="linha"><button id="manual">Registrar manualmente</button><button class="secundario" id="tentar">Tentar outra foto</button></div></div>`;
+    $('#manual').onclick = () => telaConfirmacao({ categoria, itens: [], origem: 'foto', fotoCaminho: caminho, urlPrevia });
+    $('#tentar').onclick = iniciarFoto;
+    return;
+  }
+  for (const it of data.itens) if (it.alimento) estado.cacheAlimentos.set(it.alimento.id, it.alimento);
+  telaConfirmacao({ categoria, origem: 'foto', fotoCaminho: caminho, urlPrevia, ia: data,
+    itens: data.itens.map(i => ({ ...i, ia: { nome: i.nome, alimento_id: i.alimento_id, gramas: i.gramas, confianca: i.confianca } })) });
+}
+
+// ---------------- CONFIRMAÇÃO ----------------
+async function telaConfirmacao(ctx) {
+  $('#abas').classList.remove('oculto');
+  $('#titulo').textContent = ctx.origem === 'foto' ? 'Confirme a refeição' : 'Adicionar alimentos';
+  $('#topo-extra').innerHTML = '';
+  for (const it of ctx.itens) if (it.alimento_id != null && !it.alimento) it.alimento = await alimentoCompleto(it.alimento_id).catch(() => null);
+  const desenhar = () => {
+    const linhas = ctx.itens.map((it, k) => {
+      const nut = it.alimento && it.gramas > 0 ? nutrientesDaPorcao(it.alimento.nutrientes, it.gramas) : null;
+      const medidas = it.alimento?.medidas_caseiras || [];
+      return `<div class="item" data-k="${k}">
+        <div class="linha"><div><b>${esc(it.ia?.nome || it.nome || 'Alimento')}</b> ${it.confianca ? `<span class="selo ${it.confianca}">confiança ${it.confianca === 'media' ? 'média' : it.confianca}</span>` : ''}</div>
+          <button class="fantasma fixo" data-remover="${k}">✕</button></div>
+        ${it.ia?.gramas ? `<div class="pequeno">IA estimou ${it.ia.gramas} g${it.gramas_min && it.gramas_max ? ` (entre ${it.gramas_min} e ${it.gramas_max} g)` : ''} · preparo: ${esc(it.preparo || '—')}</div>` : ''}
+        ${it.observacao ? `<div class="pequeno">${esc(it.observacao)}</div>` : ''}
+        <label>Alimento na tabela</label>
+        <button class="secundario" style="width:100%;text-align:left" data-trocar="${k}">${it.alimento ? esc(it.alimento.nome) : '⚠️ Escolher alimento'}</button>
+        ${!it.alimento && it.alternativas?.length ? `<div class="chips">${it.alternativas.slice(0, 5).map(a => `<button data-alt="${k}" data-id="${a.id}">${esc(a.nome)}</button>`).join('')}</div>` : ''}
+        <label>Quantidade (g)</label>
+        <div class="linha"><input type="number" inputmode="decimal" min="1" max="5000" value="${it.gramas ?? ''}" data-gramas="${k}" placeholder="informe">
+          <label class="fixo pequeno" style="margin:0"><input type="checkbox" data-habitual="${k}" ${it.salvarHabitual ? 'checked' : ''} style="width:auto;min-height:auto"> porção habitual</label></div>
+        <div class="chips">
+          ${it.porcao_habitual ? `<button data-usarg="${k}" data-g="${it.porcao_habitual.gramas}">Habitual: ${n0(it.porcao_habitual.gramas)} g</button>` : ''}
+          ${medidas.slice(0, 4).map(m => `<button data-usarg="${k}" data-g="${m.gramas}" title="${esc(m.descricao)}">1 ${esc(m.medida)} = ${n0(m.gramas)} g</button>`).join('')}
+        </div>
+        <div class="pequeno" style="margin-top:6px">${nut ? `${n0(nut.kcal)} kcal · P ${n1(nut.proteina_g)} g · C ${n1(nut.carboidrato_g)} g · G ${n1(nut.gordura_g)} g · Fibras ${n1(nut.fibra_g)} g` : 'Escolha o alimento e a quantidade para calcular.'}</div>
+      </div>`;
+    }).join('');
+    const validos = ctx.itens.filter(i => i.alimento && i.gramas > 0);
+    const total = somarNutrientes(validos.map(i => nutrientesDaPorcao(i.alimento.nutrientes, i.gramas))).total;
+    tela.innerHTML = `${ctx.urlPrevia ? `<img class="foto-previa" src="${ctx.urlPrevia}">` : ''}
+      ${ctx.ia ? `<div class="aviso">${esc(ctx.ia.aviso_geral)}</div>` : ''}
+      ${(ctx.ia?.avisos || []).map(a => `<div class="aviso">${esc(a)}</div>`).join('')}
+      ${ctx.ia?.oleos_molhos ? `<div class="aviso">Óleos/molhos: ${esc(ctx.ia.oleos_molhos)} — se houve óleo, adicione-o como item (ex.: "Óleo de soja").</div>` : ''}
+      ${ctx.ia?.perguntas?.length ? `<div class="cartao"><h2>A IA ficou em dúvida</h2>${ctx.ia.perguntas.map(p => `<div>• ${esc(p)}</div>`).join('')}<p class="pequeno">Ajuste as quantidades abaixo conforme sua resposta.</p></div>` : ''}
+      <div class="cartao"><label>Refeição</label><div class="linha">
+        <select id="cat">${Object.entries(CATEGORIAS).map(([c, n]) => `<option value="${c}" ${c === ctx.categoria ? 'selected' : ''}>${n}</option>`).join('')}</select>
+        <input type="date" id="data-ref" value="${ctx.data || estado.dia}"></div></div>
+      <div class="cartao"><h2>Alimentos</h2>${linhas || '<p class="pequeno">Nenhum alimento ainda.</p>'}
+        <button class="secundario grande" id="add" style="margin-top:10px">+ Adicionar alimento</button></div>
+      <div class="cartao"><h2>Total da refeição</h2><div class="grade">
+        <div><div class="rotulo">Calorias</div><div class="numero">${n0(total.kcal)}</div></div>
+        <div><div class="rotulo">Proteínas</div><div class="numero">${n1(total.proteina_g)} g</div></div>
+        <div><div class="rotulo">Carboidratos</div><div class="numero">${n1(total.carboidrato_g)} g</div></div>
+        <div><div class="rotulo">Gorduras</div><div class="numero">${n1(total.gordura_g)} g</div></div></div>
+        ${ctx.itens.length !== validos.length ? `<div class="erro">${ctx.itens.length - validos.length} item(ns) sem alimento ou quantidade.</div>` : ''}
+        <div class="linha" style="margin-top:12px"><button id="salvar" ${!validos.length || validos.length !== ctx.itens.length ? 'disabled' : ''}>Salvar refeição</button><button class="secundario" id="cancelar">Cancelar</button></div></div>`;
+    ligar();
+  };
+  const ligar = () => {
+    $('#cat').onchange = e => ctx.categoria = e.target.value;
+    $('#data-ref').onchange = e => ctx.data = e.target.value;
+    tela.querySelectorAll('[data-gramas]').forEach(inp => inp.onchange = () => { const v = Number(inp.value.replace(',', '.')); ctx.itens[inp.dataset.gramas].gramas = v > 0 ? v : null; desenhar(); });
+    tela.querySelectorAll('[data-habitual]').forEach(c => c.onchange = () => ctx.itens[c.dataset.habitual].salvarHabitual = c.checked);
+    tela.querySelectorAll('[data-usarg]').forEach(b => b.onclick = () => { ctx.itens[b.dataset.usarg].gramas = Number(b.dataset.g); desenhar(); });
+    tela.querySelectorAll('[data-remover]').forEach(b => b.onclick = () => { ctx.itens.splice(+b.dataset.remover, 1); desenhar(); });
+    tela.querySelectorAll('[data-alt]').forEach(b => b.onclick = async () => { const it = ctx.itens[b.dataset.alt]; it.alimento = await alimentoCompleto(+b.dataset.id); it.alimento_id = it.alimento.id; desenhar(); });
+    tela.querySelectorAll('[data-trocar]').forEach(b => b.onclick = () => escolherAlimento(ctx.itens[b.dataset.trocar].ia?.nome || ctx.itens[b.dataset.trocar].nome || '', async a => {
+      const it = ctx.itens[b.dataset.trocar]; it.alimento = await alimentoCompleto(a.id); it.alimento_id = a.id; desenhar(); }, desenhar));
+    $('#add').onclick = () => escolherAlimento('', async a => { ctx.itens.push({ nome: a.nome, alimento_id: a.id, alimento: await alimentoCompleto(a.id), gramas: null }); desenhar(); }, desenhar);
+    $('#cancelar').onclick = async () => { if (ctx.fotoCaminho && confirm('Descartar esta foto?')) await sb.storage.from('fotos-refeicoes').remove([ctx.fotoCaminho]); ir('hoje'); };
+    $('#salvar').onclick = async () => {
+      $('#salvar').disabled = true;
+      try {
+        await salvarRefeicao({ data: ctx.data || estado.dia, categoria: ctx.categoria, origem: ctx.origem, fotoCaminho: ctx.fotoCaminho, ia: ctx.ia,
+          itens: ctx.itens.map(i => ({ alimento_id: i.alimento.id, nome_exibido: i.alimento.nome, gramas: i.gramas, ia: i.ia, salvarHabitual: i.salvarHabitual })) });
+        aviso('Refeição salva'); estado.dia = ctx.data || estado.dia; ir('hoje');
+      } catch (e) { falha(e); $('#salvar').disabled = false; }
+    };
+  };
+  desenhar();
+}
+
+function escolherAlimento(termoInicial, aoEscolher, aoCancelar) {
+  tela.innerHTML = `<div class="cartao"><h2>Buscar alimento</h2><input id="busca" placeholder="ex.: arroz cozido, frango grelhado" value="${esc(termoInicial)}">
+    <div class="lista-busca" id="res"></div><button class="secundario grande" id="voltar" style="margin-top:10px">Voltar</button>
+    <p class="pequeno">Base: TACO 4ª ed. (NEPA/UNICAMP). Prefira o preparo correto (cru × cozido muda muito as calorias).</p></div>`;
+  let timer;
+  const buscar = () => { clearTimeout(timer); timer = setTimeout(async () => {
+    const r = await buscarAlimentos($('#busca').value).catch(() => []);
+    $('#res').innerHTML = r.map(a => `<button data-id="${a.id}">${esc(a.nome)} <span class="pequeno">· ${n0(a.kcal)} kcal/100 g</span></button>`).join('') || '<p class="pequeno" style="padding:8px">Nada encontrado. Tente outra palavra.</p>';
+    $('#res').querySelectorAll('button').forEach(b => b.onclick = () => aoEscolher(r.find(x => x.id == b.dataset.id)));
+  }, 250); };
+  $('#busca').oninput = buscar; $('#voltar').onclick = aoCancelar; buscar(); $('#busca').focus();
+}
+
+async function salvarRefeicao({ data, categoria, origem, fotoCaminho = null, ia = null, itens }) {
+  const iaResumo = ia ? { modelo: ia.modelo, itens: ia.itens?.map(({ alternativas, alimento, ...r }) => r), perguntas: ia.perguntas, avisos: ia.avisos, oleos_molhos: ia.oleos_molhos, resposta_bruta: ia.resposta_bruta } : null;
+  const ref = await q(sb.from('refeicoes').insert({ data, categoria, origem, foto_caminho: fotoCaminho, ia_resposta: iaResumo, ia_modelo: ia?.modelo ?? null }).select('id').single());
+  const linhas = itens.map(i => ({
+    refeicao_id: ref.id, alimento_id: i.alimento_id, nome_exibido: i.nome_exibido, gramas: i.gramas,
+    ia_nome: i.ia?.nome ?? null, ia_alimento_id: i.ia?.alimento_id ?? null, ia_gramas: i.ia?.gramas ?? null, ia_confianca: i.ia?.confianca ?? null,
+    editado_pelo_usuario: !!i.ia && (i.ia.alimento_id !== i.alimento_id || i.ia.gramas !== i.gramas),
+  }));
+  try { await q(sb.from('itens_refeicao').insert(linhas)); }
+  catch (e) { await sb.from('refeicoes').delete().eq('id', ref.id); throw e; }
+  const habituais = itens.filter(i => i.salvarHabitual);
+  for (const h of habituais) {
+    const existente = await q(sb.from('porcoes_personalizadas').select('id').eq('alimento_id', h.alimento_id).eq('categoria', categoria));
+    if (existente[0]) await q(sb.from('porcoes_personalizadas').update({ gramas: h.gramas, atualizado_em: new Date().toISOString() }).eq('id', existente[0].id));
+    else await q(sb.from('porcoes_personalizadas').insert({ alimento_id: h.alimento_id, categoria, gramas: h.gramas }));
+  }
+  return ref.id;
+}
+
+// ---------------- TREINOS ----------------
+const TIPOS = { musculacao: 'Musculação', corrida: 'Corrida', natacao: 'Natação', caminhada: 'Caminhada', bicicleta: 'Bicicleta', outro: 'Outra atividade' };
+async function telaTreinos() {
+  $('#titulo').textContent = 'Treinos'; carregando();
+  const lista = await q(sb.from('treinos').select('*').order('data', { ascending: false }).order('criado_em', { ascending: false }).limit(60));
+  tela.innerHTML = `<div class="cartao"><h2>Registrar treino (dados do Garmin Connect)</h2>
+    <div class="linha"><div><label>Data</label><input type="date" id="t-data" value="${estado.dia}"></div>
+      <div><label>Tipo</label><select id="t-tipo">${Object.entries(TIPOS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div></div>
+    <div class="linha"><div><label>Duração (min)</label><input id="t-dur" type="number" inputmode="decimal"></div><div><label>Distância (km)</label><input id="t-dist" type="number" inputmode="decimal"></div></div>
+    <div class="linha"><div><label>FC média (bpm)</label><input id="t-fcm" type="number" inputmode="numeric"></div><div><label>FC máxima (bpm)</label><input id="t-fcx" type="number" inputmode="numeric"></div></div>
+    <div class="linha"><div><label>Calorias ativas</label><input id="t-ativas" type="number" inputmode="numeric"></div><div><label>Calorias totais</label><input id="t-totais" type="number" inputmode="numeric"></div></div>
+    <label>Descrição (opcional)</label><input id="t-desc" placeholder="ex.: treino A — peito e tríceps">
+    <p class="pequeno">No Garmin Connect, abra a atividade → "Calorias". Informe principalmente as <b>calorias ativas</b>: são elas que entram no balanço. As totais incluem o metabolismo basal, que já é contado à parte.</p>
+    <button class="grande" id="t-salvar">Salvar treino</button></div>
+    <div class="cartao"><h2>Histórico</h2>${lista.map(t => `<div class="item linha"><div><b>${TIPOS[t.tipo]}</b> · ${dataBR(t.data)}<div class="pequeno">${n0(t.duracao_min)} min${t.distancia_km ? ` · ${n1(t.distancia_km)} km` : ''}${t.fc_media ? ` · FC ${t.fc_media}/${t.fc_max ?? '—'}` : ''} · ativas ${t.kcal_ativas ?? '—'} · totais ${t.kcal_totais ?? '—'} kcal${t.descricao ? ` · ${esc(t.descricao)}` : ''}</div></div>
+      <button class="fantasma fixo" data-del="${t.id}">🗑️</button></div>`).join('') || '<p class="pequeno">Nenhum treino registrado.</p>'}</div>
+    <p class="pequeno">Sincronização automática com o Garmin: a estrutura já está pronta (campo de origem e id da atividade). A Garmin oferece uma API pessoal oficial para seus próprios dados; quando você tiver a chave, ela entra aqui.</p>`;
+  const num = id => { const v = $(id).value.replace(',', '.'); return v === '' ? null : Number(v); };
+  $('#t-salvar').onclick = async () => {
+    const reg = { data: $('#t-data').value, tipo: $('#t-tipo').value, duracao_min: num('#t-dur'), distancia_km: num('#t-dist'), fc_media: num('#t-fcm'), fc_max: num('#t-fcx'),
+      kcal_ativas: num('#t-ativas'), kcal_totais: num('#t-totais'), descricao: $('#t-desc').value.trim() || null };
+    if (!reg.data || !(reg.duracao_min > 0)) return aviso('Informe data e duração');
+    if (reg.kcal_ativas == null && reg.kcal_totais == null) return aviso('Informe as calorias ativas (ou totais)');
+    if (reg.kcal_ativas != null && reg.kcal_totais != null && reg.kcal_ativas > reg.kcal_totais) return aviso('Ativas não podem ser maiores que totais');
+    try { await q(sb.from('treinos').insert(reg)); aviso('Treino salvo'); telaTreinos(); } catch (e) { falha(e); }
+  };
+  tela.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { if (confirm('Excluir treino?')) { await q(sb.from('treinos').delete().eq('id', b.dataset.del)); telaTreinos(); } });
+}
+
+// ---------------- PESO ----------------
+function graficoPeso(serie) {
+  if (serie.length < 2) return '<p class="pequeno">Registre pelo menos 2 pesagens para ver o gráfico.</p>';
+  const W = 600, H = 200, m = 30;
+  const ts = serie.map(s => new Date(s.data + 'T12:00:00').getTime());
+  const vals = serie.flatMap(s => [s.peso_kg, s.media7]);
+  const minV = Math.min(...vals) - 0.5, maxV = Math.max(...vals) + 0.5, t0 = Math.min(...ts), t1 = Math.max(...ts) || t0 + 1;
+  const x = t => m + (t - t0) / (t1 - t0 || 1) * (W - 2 * m), y = v => H - m + 10 - (v - minV) / (maxV - minV) * (H - 2 * m);
+  const linha = k => serie.map((s, i) => `${i ? 'L' : 'M'}${x(ts[i]).toFixed(1)},${y(s[k]).toFixed(1)}`).join(' ');
+  return `<svg class="grafico" viewBox="0 0 ${W} ${H}">
+    <text x="4" y="${y(maxV - 0.5)}" font-size="12" fill="#64748b">${n1(maxV - 0.5)}</text><text x="4" y="${y(minV + 0.5)}" font-size="12" fill="#64748b">${n1(minV + 0.5)}</text>
+    <path d="${linha('peso_kg')}" fill="none" stroke="#94a3b8" stroke-width="1.5"/>${serie.map((s, i) => `<circle cx="${x(ts[i])}" cy="${y(s.peso_kg)}" r="2.5" fill="#94a3b8"/>`).join('')}
+    <path d="${linha('media7')}" fill="none" stroke="#0f766e" stroke-width="3"/></svg>
+    <p class="pequeno"><span style="color:#94a3b8">●</span> peso do dia · <span style="color:#0f766e">━</span> média móvel de 7 dias (use esta para avaliar tendência)</p>`;
+}
+async function telaPeso(periodo = 30) {
+  $('#titulo').textContent = 'Peso'; carregando();
+  const todos = await q(sb.from('pesos').select('id,data,peso_kg').order('data'));
+  const mm = mediaMovel7(todos);
+  const corte = periodo ? somaDias(hojeISO(), -periodo + 1) : '0000';
+  const serie = mm.filter(s => s.data >= corte);
+  const ultimo = mm.at(-1), ha30 = mm.filter(s => s.data <= somaDias(hojeISO(), -30)).at(-1);
+  const p = estado.perfil || {};
+  tela.innerHTML = `<div class="cartao"><h2>Registrar peso</h2><div class="linha"><input type="date" id="p-data" value="${hojeISO()}"><input id="p-kg" type="number" inputmode="decimal" step="0.1" placeholder="kg"><button class="fixo" id="p-salvar">Salvar</button></div></div>
+    <div class="cartao"><div class="grade">
+      <div><div class="rotulo">Último</div><div class="numero">${ultimo ? n1(ultimo.peso_kg) : '—'}</div><div class="pequeno">kg</div></div>
+      <div><div class="rotulo">Média 7 dias</div><div class="numero">${ultimo ? n1(ultimo.media7) : '—'}</div><div class="pequeno">kg</div></div>
+      <div><div class="rotulo">Variação 30 dias</div><div class="numero">${ultimo && ha30 ? (ultimo.media7 - ha30.media7 > 0 ? '+' : '') + n1(ultimo.media7 - ha30.media7) : '—'}</div><div class="pequeno">kg (médias)</div></div>
+      <div><div class="rotulo">IMC</div><div class="numero">${ultimo && p.altura_cm ? n1(imc(ultimo.peso_kg, p.altura_cm)) : '—'}</div><div class="pequeno">${ultimo && p.altura_cm ? classificarImc(imc(ultimo.peso_kg, p.altura_cm)) : ''}</div></div></div></div>
+    <div class="cartao"><div class="chips">${[[7, '7 dias'], [30, '30 dias'], [90, '90 dias'], [0, 'Tudo']].map(([d, r]) => `<button data-per="${d}" style="${d === periodo ? 'background:var(--primaria);color:#fff' : ''}">${r}</button>`).join('')}</div>
+      ${graficoPeso(serie)}
+      <p class="pequeno">Oscilações de um dia para o outro (água, sal, intestino) não são gordura. Avalie a média semanal.</p></div>
+    <div class="cartao"><h2>Registros</h2><table>${[...mm].reverse().slice(0, 60).map(s => `<tr><td>${dataBR(s.data)}</td><td class="n">${n1(s.peso_kg)} kg</td><td class="n pequeno">média ${n1(s.media7)}</td><td class="n"><button class="fantasma" data-del="${s.data}">🗑️</button></td></tr>`).join('')}</table></div>`;
+  tela.querySelectorAll('[data-per]').forEach(b => b.onclick = () => telaPeso(+b.dataset.per));
+  $('#p-salvar').onclick = async () => {
+    const kg = Number($('#p-kg').value.replace(',', '.'));
+    if (!(kg >= 30 && kg <= 300)) return aviso('Peso inválido');
+    try { await q(sb.from('pesos').upsert({ usuario_id: estado.usuario.id, data: $('#p-data').value, peso_kg: kg }, { onConflict: 'usuario_id,data' })); aviso('Peso salvo'); telaPeso(periodo); } catch (e) { falha(e); }
+  };
+  tela.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { if (confirm('Excluir pesagem?')) { await q(sb.from('pesos').delete().eq('data', b.dataset.del)); telaPeso(periodo); } });
+}
+
+// ---------------- SEMANA ----------------
+async function telaSemana(fim = hojeISO()) {
+  $('#titulo').textContent = 'Relatório semanal'; carregando('Calculando a semana…');
+  const ini = somaDias(fim, -6), iniAnt = somaDias(fim, -13), fimAnt = somaDias(fim, -7);
+  const [refs, treinos, pesos] = await Promise.all([
+    q(sb.from('refeicoes').select('data,itens_refeicao(nutrientes)').gte('data', ini).lte('data', fim)),
+    q(sb.from('treinos').select('*').gte('data', ini).lte('data', fim)),
+    q(sb.from('pesos').select('data,peso_kg').lte('data', fim).order('data')),
+  ]);
+  const p = estado.perfil || {};
+  const dias = [], gastos = [];
+  for (let k = 0; k < 7; k++) {
+    const d = somaDias(ini, k);
+    const itens = refs.filter(r => r.data === d).flatMap(r => r.itens_refeicao);
+    const t = somarNutrientes(itens.map(i => i.nutrientes)).total;
+    dias.push({ data: d, kcal: t.kcal || 0, proteina_g: t.proteina_g || 0, carboidrato_g: t.carboidrato_g || 0, gordura_g: t.gordura_g || 0, temRegistro: itens.length > 0 });
+    const pesoDia = [...pesos].reverse().find(x => x.data <= d)?.peso_kg ?? p.peso_inicial_kg;
+    const g = calcularGasto(p, pesoDia ? Number(pesoDia) : null, treinos.filter(t => t.data === d));
+    if (g) gastos.push({ data: d, total: g.total, exercicios: g.exercicios });
+  }
+  const r = relatorioSemanal({ dias, gastos, metas: p,
+    pesosSemana: pesos.filter(x => x.data >= ini && x.data <= fim), pesosSemanaAnterior: pesos.filter(x => x.data >= iniAnt && x.data <= fimAnt) });
+  tela.innerHTML = `<div class="cartao linha"><button class="fantasma fixo" id="ant">◀</button><div style="text-align:center"><b>${dataBR(ini)} a ${dataBR(fim)}</b></div><button class="fantasma fixo" id="prox">▶</button></div>
+    <div class="cartao"><h2>Resumo</h2><p>${esc(r.resumo)}</p></div>
+    <div class="cartao"><table>
+      <tr><td>Total de calorias consumidas</td><td class="n">${n0(r.totalKcal)} kcal</td></tr>
+      <tr><td>Média calórica diária</td><td class="n">${n0(r.mediaKcal)} kcal</td></tr>
+      <tr><td>Média de proteínas</td><td class="n">${n0(r.mediaProteina)} g</td></tr>
+      <tr><td>Média de carboidratos</td><td class="n">${n0(r.mediaCarboidrato)} g</td></tr>
+      <tr><td>Média de gorduras</td><td class="n">${n0(r.mediaGordura)} g</td></tr>
+      <tr><td>Calorias ativas dos exercícios</td><td class="n">${n0(r.kcalAtivasExercicios)} kcal</td></tr>
+      <tr><td>Gasto médio estimado</td><td class="n">${n0(r.gastoMedioEstimado)} kcal</td></tr>
+      <tr><td>Saldo médio estimado</td><td class="n">${r.saldoMedioEstimado == null ? '—' : (r.saldoMedioEstimado > 0 ? '+' : '') + n0(r.saldoMedioEstimado)} kcal</td></tr>
+      <tr><td>Peso médio da semana</td><td class="n">${n1(r.mediaPesoSemana)} kg</td></tr>
+      <tr><td>Variação vs. semana anterior</td><td class="n">${r.variacaoPesoKg == null ? '—' : (r.variacaoPesoKg > 0 ? '+' : '') + n0(r.variacaoPesoKg * 1000) + ' g'}</td></tr>
+      <tr><td>Dias na meta calórica (±10%)</td><td class="n">${r.diasMetaKcal ?? '—'} de ${r.diasComRegistro}</td></tr>
+      <tr><td>Dias na meta de proteína</td><td class="n">${r.diasMetaProteina ?? '—'} de ${r.diasComRegistro}</td></tr></table></div>
+    <div class="cartao"><h2>Dia a dia</h2><table><tr><th>Dia</th><th class="n">kcal</th><th class="n">Prot.</th><th class="n">Gasto</th></tr>
+      ${dias.map(d => `<tr><td>${dataBR(d.data)}</td><td class="n">${d.temRegistro ? n0(d.kcal) : '—'}</td><td class="n">${d.temRegistro ? n0(d.proteina_g) : '—'}</td><td class="n">${n0(gastos.find(g => g.data === d.data)?.total)}</td></tr>`).join('')}</table></div>`;
+  $('#ant').onclick = () => telaSemana(somaDias(fim, -7)).catch(falha);
+  $('#prox').onclick = () => telaSemana(somaDias(fim, 7)).catch(falha);
+}
+
+// ---------------- PERFIL ----------------
+async function telaPerfil() {
+  $('#titulo').textContent = 'Perfil e metas';
+  const p = estado.perfil || {};
+  const peso = await pesoAtual();
+  const t = calcularTmb(p, peso);
+  const g = calcularGasto(p, peso, []);
+  const campo = (id, rot, tipo = 'number', extra = '') => `<div><label>${rot}</label><input id="${id}" type="${tipo}" ${tipo === 'number' ? 'inputmode="decimal"' : ''} value="${esc(p[id] ?? '')}" ${extra}></div>`;
+  const sel = (id, rot, ops) => `<div><label>${rot}</label><select id="${id}">${Object.entries(ops).map(([k, v]) => `<option value="${k}" ${p[id] === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>`;
+  tela.innerHTML = `<div class="cartao"><h2>Dados pessoais</h2>
+    ${campo('nome', 'Nome', 'text')}
+    <div class="linha">${campo('data_nascimento', 'Nascimento', 'date')}${sel('sexo', 'Sexo', { '': '—', M: 'Masculino', F: 'Feminino' })}</div>
+    <div class="linha">${campo('altura_cm', 'Altura (cm)')}${campo('gordura_pct', '% de gordura (opcional)')}</div>
+    <div class="linha">${campo('peso_inicial_kg', 'Peso inicial (kg)')}${campo('peso_desejado_kg', 'Peso desejado (kg)')}</div>
+    <p class="pequeno">Peso atual: ${peso ? n1(peso) + ' kg' : '—'} (registre na aba Peso).</p>
+    <div class="linha">${sel('objetivo', 'Objetivo', { '': '—', emagrecimento: 'Emagrecimento', manutencao: 'Manutenção', hipertrofia: 'Hipertrofia' })}${campo('treinos_por_semana', 'Treinos por semana')}</div></div>
+    <div class="cartao"><h2>Como calcular o gasto</h2>
+    ${sel('metodo_gasto', 'Método', { componentes: 'TMB + dia a dia + calorias ativas do Garmin (recomendado)', fator_total: 'TMB × fator de atividade (não soma treinos)' })}
+    ${sel('estilo_vida', 'Rotina fora dos treinos', { sedentario: 'Sedentária (sentado a maior parte)', leve: 'Leve (anda um pouco)', moderado: 'Moderada (em pé/andando boa parte)', intenso: 'Intensa (trabalho físico)' })}
+    <p class="pequeno">No método recomendado, os treinos entram só pelas calorias ativas, então nada é contado duas vezes.</p></div>
+    <div class="cartao"><h2>Metas diárias</h2>
+    <div class="linha">${campo('meta_kcal', 'Calorias (kcal)')}${campo('meta_proteina_g', 'Proteínas (g)')}</div>
+    <div class="linha">${campo('meta_carboidrato_g', 'Carboidratos (g)')}${campo('meta_gordura_g', 'Gorduras (g)')}</div>
+    ${campo('meta_fibra_g', 'Fibras (g)')}
+    <button class="secundario grande" id="sugerir" style="margin-top:10px">Sugerir metas pelos meus dados</button></div>
+    <div class="cartao"><h2>Cálculos</h2><table>
+      <tr><td>IMC</td><td class="n">${peso && p.altura_cm ? `${n1(imc(peso, p.altura_cm))} (${classificarImc(imc(peso, p.altura_cm))})` : '—'}</td></tr>
+      <tr><td>Metabolismo basal${t ? ` (${t.formula})` : ''}</td><td class="n">${t ? n0(t.kcal) + ' kcal' : '—'}</td></tr>
+      <tr><td>Gasto em dia sem treino</td><td class="n">${g ? n0(g.total) + ' kcal' : '—'}</td></tr></table>
+      <p class="pequeno">Estimativas por fórmula. Nos dias de treino, as calorias ativas são somadas.</p></div>
+    <button class="grande" id="salvar">Salvar perfil</button>
+    <button class="perigo grande" id="sair" style="margin-top:10px">Sair da conta</button>`;
+  $('#sugerir').onclick = () => {
+    const f = coletar(); const pe = peso || f.peso_inicial_kg;
+    const gg = calcularGasto({ ...p, ...f }, pe, []);
+    if (!gg) return aviso('Preencha nascimento, sexo, altura e peso');
+    const kcal = f.objetivo === 'emagrecimento' ? Math.max(Math.round(gg.total - 500), calcularTmb({ ...p, ...f }, pe).kcal) : f.objetivo === 'hipertrofia' ? Math.round(gg.total + 300) : Math.round(gg.total);
+    const prot = Math.round(pe * (f.objetivo === 'manutencao' ? 1.6 : 2.0)), gord = Math.round(pe * 0.8);
+    const carb = Math.max(0, Math.round((kcal - prot * 4 - gord * 9) / 4)), fibra = Math.round(kcal / 1000 * 14);
+    Object.entries({ meta_kcal: kcal, meta_proteina_g: prot, meta_gordura_g: gord, meta_carboidrato_g: carb, meta_fibra_g: fibra }).forEach(([k, v]) => $('#' + k).value = v);
+    aviso('Sugestão preenchida (base: dia sem treino). Confira e salve.');
+  };
+  function coletar() {
+    const v = id => $('#' + id).value.trim();
+    const nOuNull = id => v(id) === '' ? null : Number(v(id).replace(',', '.'));
+    return { nome: v('nome') || null, data_nascimento: v('data_nascimento') || null, sexo: v('sexo') || null, altura_cm: nOuNull('altura_cm'), gordura_pct: nOuNull('gordura_pct'),
+      peso_inicial_kg: nOuNull('peso_inicial_kg'), peso_desejado_kg: nOuNull('peso_desejado_kg'), objetivo: v('objetivo') || null, treinos_por_semana: nOuNull('treinos_por_semana'),
+      metodo_gasto: v('metodo_gasto'), estilo_vida: v('estilo_vida'), meta_kcal: nOuNull('meta_kcal'), meta_proteina_g: nOuNull('meta_proteina_g'),
+      meta_carboidrato_g: nOuNull('meta_carboidrato_g'), meta_gordura_g: nOuNull('meta_gordura_g'), meta_fibra_g: nOuNull('meta_fibra_g') };
+  }
+  $('#salvar').onclick = async () => {
+    try {
+      const dados = { ...coletar(), usuario_id: estado.usuario.id, atualizado_em: new Date().toISOString() };
+      estado.perfil = await q(sb.from('perfis').upsert(dados).select().single());
+      if (dados.peso_inicial_kg && !(await q(sb.from('pesos').select('id').limit(1))).length)
+        await q(sb.from('pesos').insert({ data: hojeISO(), peso_kg: dados.peso_inicial_kg }));
+      aviso('Perfil salvo'); telaPerfil();
+    } catch (e) { falha(e); }
+  };
+  $('#sair').onclick = () => sb.auth.signOut();
+}
+
+iniciar().catch(falha);

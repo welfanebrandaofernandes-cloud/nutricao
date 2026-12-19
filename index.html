@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Nutrição">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; connect-src 'self' https://jzmxlycvealakdamqtux.supabase.co wss://jzmxlycvealakdamqtux.supabase.co https://cdn.jsdelivr.net; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'">
+<meta name="referrer" content="same-origin">
+<meta name="theme-color" content="#f4f6f8">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icone-180.png">
+<link rel="stylesheet" href="estilo.css">
+<title>Nutrição</title>
+</head>
+<body>
+<header class="topo"><h1 id="titulo">Nutrição</h1><span id="topo-extra"></span></header>
+<main id="tela"><div class="carregando"><div class="giro"></div>Carregando…</div></main>
+<nav class="abas oculto" id="abas">
+  <button data-aba="hoje"><span class="ic">🍽️</span>Hoje</button>
+  <button data-aba="treinos"><span class="ic">🏃</span>Treinos</button>
+  <button data-aba="foto"><span class="ic">📷</span>Fotografar</button>
+  <button data-aba="peso"><span class="ic">⚖️</span>Peso</button>
+  <button data-aba="semana"><span class="ic">📊</span>Semana</button>
+  <button data-aba="perfil"><span class="ic">👤</span>Perfil</button>
+</nav>
+<input type="file" id="entrada-foto" accept="image/*" capture="environment" class="oculto">
+<script type="module" src="app.js"></script>
+</body>
+</html>
