@@ -1,8 +1,8 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js';
-import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js';
-import { CATEGORIAS } from './ia-refeicao.js';
-import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js';
+import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612191413';
+import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612191413';
+import { CATEGORIAS } from './ia-refeicao.js?v=202612191413';
+import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612191413';
 
 const SUPABASE_URL = 'https://jzmxlycvealakdamqtux.supabase.co';
 const SUPABASE_CHAVE_PUBLICA = 'sb_publishable_hWg_xpkQHeUVkgs5akXtUQ_TJCKiIsu'; // chave pública (protegida por RLS)
@@ -214,6 +214,14 @@ async function telaHoje() {
     <div class="cartao mini"><div class="mini-topo"><span class="ic-verde">${ICONES.balanca}</span>Saldo</div>
       <div class="mini-num" style="color:${bal?.situacao === 'deficit' ? 'var(--verde)' : bal?.situacao === 'superavit' ? 'var(--alerta)' : 'inherit'}">${bal ? (bal.saldo > 0 ? '+' : '') + n0(bal.saldo) : '—'} <small>kcal</small></div>
       <div class="pequeno">${!bal ? 'Complete o perfil' : bal.situacao === 'deficit' ? 'Déficit estimado' : bal.situacao === 'superavit' ? 'Superávit estimado' : 'Manutenção'} · gasto ${gasto ? n0(gasto.total) : '—'}</div></div>
+    ${(() => { const sn = g?.sono_bruto; if (!sn?.sleepTimeSeconds) return '';
+      const h = Math.floor(sn.sleepTimeSeconds / 3600), m = Math.round(sn.sleepTimeSeconds % 3600 / 60);
+      const hora = ms => ms ? new Date(ms).toISOString().slice(11, 16) : '—';
+      const nota = sn.sleepScores?.overall?.value, alvo = 8 * 3600;
+      return `<div class="cartao mini" style="grid-column:1/-1"><div class="mini-topo"><span class="ic-verde">🌙</span>Sono${nota != null ? ` · nota ${nota}` : ''}</div>
+        <div class="linha"><div><div class="mini-num">${h}h${String(m).padStart(2, '0')}</div><div class="pequeno">dormiu ${hora(sn.sleepStartTimestampLocal)} → acordou ${hora(sn.sleepEndTimestampLocal)}</div></div>
+        <div class="pequeno fixo" style="text-align:right">profundo ${Math.round((sn.deepSleepSeconds || 0) / 60)} min<br>REM ${Math.round((sn.remSleepSeconds || 0) / 60)} min<br>acordado ${Math.round((sn.awakeSleepSeconds || 0) / 60)} min</div></div>
+        <div class="barra grossa"><i style="width:${Math.min(100, sn.sleepTimeSeconds / alvo * 100)}%"></i></div><div class="pequeno">Meta: 7–9 h · Garmin</div></div>`; })()}
     <div class="cartao mini"><div class="mini-topo"><span class="ic-verde">${ICONES.passos}</span>Passos</div>
       <div class="mini-num">${g?.passos != null ? n0(g.passos) : '—'}</div><div class="pequeno">${g ? 'Garmin' : 'Sincronize o Garmin'}</div></div>
     <div class="cartao mini"><div class="mini-topo"><span class="ic-verde">${ICONES.coracao}</span>Coração</div>
