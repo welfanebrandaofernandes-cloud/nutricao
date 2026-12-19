@@ -122,3 +122,18 @@ export function percentuaisReferencia(totalDia, sexo = 'M') {
   }
   return out;
 }
+
+// ---------- Líquidos (ml) ----------
+// A TACO dá valores por 100 g. Para ml, converte pela densidade aproximada do alimento.
+const DENSIDADES = [
+  [/óleo|oleo|azeite/i, 0.92], [/mel\b/i, 1.42], [/leite condensado/i, 1.30], [/iogurte|coalhada/i, 1.05],
+  [/leite/i, 1.03], [/creme de leite/i, 1.00], [/suco|refrigerante|caldo de cana/i, 1.04],
+];
+export function densidade(nomeAlimento) {
+  for (const [re, d] of DENSIDADES) if (re.test(nomeAlimento || '')) return d;
+  return 1.0; // água, café, chá, bebidas em geral
+}
+export function paraGramas(quantidade, unidade, nomeAlimento) {
+  if (!(quantidade > 0)) return null;
+  return unidade === 'ml' ? Math.round(quantidade * densidade(nomeAlimento) * 10) / 10 : quantidade;
+}

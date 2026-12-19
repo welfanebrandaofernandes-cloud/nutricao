@@ -1,5 +1,5 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS } from './nutrientes.js';
+import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js';
 import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js';
 import { CATEGORIAS } from './ia-refeicao.js';
 
@@ -120,7 +120,7 @@ sb.auth.onAuthStateChange((ev) => {
 // ---------------- HOJE ----------------
 async function dadosDoDia(dia) {
   const [refeicoes, treinos] = await Promise.all([
-    q(sb.from('refeicoes').select('id,categoria,origem,foto_caminho,criado_em,itens_refeicao(id,alimento_id,nome_exibido,gramas,nutrientes,ia_confianca,fonte_nutricional)').eq('data', dia).order('criado_em')),
+    q(sb.from('refeicoes').select('id,categoria,origem,foto_caminho,criado_em,itens_refeicao(id,alimento_id,nome_exibido,gramas,unidade,quantidade,nutrientes,ia_confianca,fonte_nutricional)').eq('data', dia).order('criado_em')),
     q(sb.from('treinos').select('*').eq('data', dia).order('criado_em')),
   ]);
   const itens = refeicoes.flatMap(r => r.itens_refeicao);
@@ -155,7 +155,7 @@ async function telaHoje() {
       <div><div class="rotulo">Exercícios</div><div class="numero">${gasto ? n0(gasto.exercicios) : '—'}</div><div class="pequeno">kcal ativas</div></div>
       <div><div class="rotulo">Saldo</div><div class="numero" style="color:${bal?.situacao === 'deficit' ? 'var(--ok)' : bal?.situacao === 'superavit' ? 'var(--alerta)' : 'inherit'}">${bal ? (bal.saldo > 0 ? '+' : '') + n0(bal.saldo) : '—'}</div><div class="pequeno">kcal</div></div>
     </div></div>
-    <div class="linha" style="margin-bottom:12px"><button id="b-foto">📷 Fotografar refeição</button><button class="secundario" id="b-treino">🏃 Registrar treino</button></div>
+    <div class="linha" style="margin-bottom:12px"><button id="b-foto">📷 Foto (câmera ou galeria)</button><button class="secundario" id="b-treino">🏃 Registrar treino</button></div>
     <div class="cartao"><h2>Macronutrientes</h2><div class="grade">
       ${meta(t.proteina_g, p.meta_proteina_g, 'var(--proteina)', 'Proteínas')}
       ${meta(t.carboidrato_g, p.meta_carboidrato_g, 'var(--carbo)', 'Carboidratos')}
@@ -180,8 +180,8 @@ async function telaHoje() {
     const itens = refs.flatMap(r => r.itens_refeicao.map(i => ({ ...i, refeicao_id: r.id })));
     const s = somarNutrientes(itens.map(i => i.nutrientes)).total;
     html += `<div class="cartao"><div class="linha"><h2 style="margin:0">${nome}</h2><span class="fixo pequeno">${itens.length ? `${n0(s.kcal)} kcal · P ${n0(s.proteina_g)} g` : ''}</span></div>
-      ${itens.map(i => `<div class="item linha"><div><div>${esc(i.nome_exibido)}</div><div class="pequeno">${n0(i.gramas)} g · ${n0(i.nutrientes.kcal)} kcal · P ${n1(i.nutrientes.proteina_g)} · C ${n1(i.nutrientes.carboidrato_g)} · G ${n1(i.nutrientes.gordura_g)}</div></div>
-        <button class="fantasma fixo" data-editar="${i.id}" data-g="${i.gramas}">✏️</button><button class="fantasma fixo" data-apagar="${i.id}" data-ref="${i.refeicao_id}">🗑️</button></div>`).join('')}
+      ${itens.map(i => `<div class="item linha"><div><div>${esc(i.nome_exibido)}</div><div class="pequeno">${n0(i.quantidade ?? i.gramas)} ${i.unidade || 'g'} · ${n0(i.nutrientes.kcal)} kcal · P ${n1(i.nutrientes.proteina_g)} · C ${n1(i.nutrientes.carboidrato_g)} · G ${n1(i.nutrientes.gordura_g)}</div></div>
+        <button class="fantasma fixo" data-editar="${i.id}" data-g="${i.quantidade ?? i.gramas}" data-un="${i.unidade || 'g'}" data-nome="${esc(i.nome_exibido)}">✏️</button><button class="fantasma fixo" data-apagar="${i.id}" data-ref="${i.refeicao_id}">🗑️</button></div>`).join('')}
       <div class="chips"><button data-add="${cat}">+ Adicionar</button>${refs.length ? `<button data-repetir="${cat}">Repetir em outro dia</button><button data-fav="${cat}">⭐ Favoritar</button>` : ''}<button data-usarfav="${cat}">Usar favorita</button></div></div>`;
   }
 
@@ -209,10 +209,11 @@ async function telaHoje() {
     telaHoje().catch(falha);
   });
   tela.querySelectorAll('[data-editar]').forEach(b => b.onclick = async () => {
-    const g = prompt('Nova quantidade em gramas:', b.dataset.g);
+    const un = b.dataset.un;
+    const g = prompt(`Nova quantidade em ${un === 'ml' ? 'mililitros (ml)' : 'gramas (g)'}:`, b.dataset.g);
     if (g == null) return; const v = Number(String(g).replace(',', '.'));
     if (!(v > 0 && v <= 5000)) return aviso('Quantidade inválida');
-    await q(sb.from('itens_refeicao').update({ gramas: v, editado_pelo_usuario: true }).eq('id', b.dataset.editar)).catch(falha);
+    await q(sb.from('itens_refeicao').update({ gramas: paraGramas(v, un, b.dataset.nome), quantidade: v, unidade: un, editado_pelo_usuario: true }).eq('id', b.dataset.editar)).catch(falha);
     telaHoje().catch(falha);
   });
   tela.querySelectorAll('[data-add]').forEach(b => b.onclick = () => telaConfirmacao({ categoria: b.dataset.add, itens: [], origem: 'manual' }));
@@ -224,27 +225,27 @@ async function telaHoje() {
 async function repetirRefeicao(refs, cat) {
   const destino = prompt('Repetir para qual data? (AAAA-MM-DD)', hojeISO());
   if (!destino || !/^\d{4}-\d{2}-\d{2}$/.test(destino)) return;
-  const itens = refs.flatMap(r => r.itens_refeicao).map(i => ({ alimento_id: i.alimento_id, nome_exibido: i.nome_exibido, gramas: Number(i.gramas) }));
+  const itens = refs.flatMap(r => r.itens_refeicao).map(i => ({ alimento_id: i.alimento_id, nome_exibido: i.nome_exibido, gramas: Number(i.gramas), unidade: i.unidade, quantidade: i.quantidade }));
   await salvarRefeicao({ data: destino, categoria: cat, origem: 'repeticao', itens });
   aviso('Refeição repetida'); telaHoje().catch(falha);
 }
 async function favoritar(refs, cat) {
   const nome = prompt('Nome da refeição favorita:', CATEGORIAS[cat]);
   if (!nome) return;
-  const itens = refs.flatMap(r => r.itens_refeicao).map(i => ({ alimento_id: i.alimento_id, nome_exibido: i.nome_exibido, gramas: Number(i.gramas) }));
+  const itens = refs.flatMap(r => r.itens_refeicao).map(i => ({ alimento_id: i.alimento_id, nome_exibido: i.nome_exibido, gramas: Number(i.gramas), unidade: i.unidade || 'g', quantidade: Number(i.quantidade ?? i.gramas) }));
   await q(sb.from('refeicoes_favoritas').insert({ nome, categoria: cat, itens })).catch(falha);
   aviso('Favorita salva');
 }
 async function usarFavorita(cat) {
   const favs = await q(sb.from('refeicoes_favoritas').select('*').order('criado_em', { ascending: false }));
   if (!favs.length) return aviso('Nenhuma favorita ainda');
-  tela.innerHTML = `<div class="cartao"><h2>Favoritas → ${CATEGORIAS[cat]}</h2>${favs.map(f => `<div class="item linha"><div><b>${esc(f.nome)}</b><div class="pequeno">${f.itens.map(i => `${esc(i.nome_exibido)} ${i.gramas} g`).join(', ')}</div></div>
+  tela.innerHTML = `<div class="cartao"><h2>Favoritas → ${CATEGORIAS[cat]}</h2>${favs.map(f => `<div class="item linha"><div><b>${esc(f.nome)}</b><div class="pequeno">${f.itens.map(i => `${esc(i.nome_exibido)} ${i.quantidade ?? i.gramas} ${i.unidade || 'g'}`).join(', ')}</div></div>
     <button class="fixo" data-usar="${f.id}">Usar</button><button class="fantasma fixo" data-del="${f.id}">🗑️</button></div>`).join('')}
     <button class="secundario grande" id="voltar" style="margin-top:10px">Voltar</button></div>`;
   $('#voltar').onclick = () => ir('hoje');
   tela.querySelectorAll('[data-usar]').forEach(b => b.onclick = () => {
     const f = favs.find(x => x.id == b.dataset.usar);
-    telaConfirmacao({ categoria: cat, origem: 'favorita', itens: f.itens.map(i => ({ nome: i.nome_exibido, alimento_id: i.alimento_id, gramas: i.gramas, confianca: null })) });
+    telaConfirmacao({ categoria: cat, origem: 'favorita', itens: f.itens.map(i => ({ nome: i.nome_exibido, alimento_id: i.alimento_id, gramas: i.gramas, unidade: i.unidade || 'g', quantidade: i.quantidade ?? i.gramas, confianca: null })) });
   });
   tela.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { await q(sb.from('refeicoes_favoritas').delete().eq('id', b.dataset.del)); usarFavorita(cat); });
 }
@@ -311,13 +312,15 @@ async function telaConfirmacao(ctx) {
         <label>Alimento na tabela</label>
         <button class="secundario" style="width:100%;text-align:left" data-trocar="${k}">${it.alimento ? esc(it.alimento.nome) : '⚠️ Escolher alimento'}</button>
         ${!it.alimento && it.alternativas?.length ? `<div class="chips">${it.alternativas.slice(0, 5).map(a => `<button data-alt="${k}" data-id="${a.id}">${esc(a.nome)}</button>`).join('')}</div>` : ''}
-        <label>Quantidade (g)</label>
-        <div class="linha"><input type="number" inputmode="decimal" min="1" max="5000" value="${it.gramas ?? ''}" data-gramas="${k}" placeholder="informe">
+        <label>Quantidade</label>
+        <div class="linha"><input type="number" inputmode="decimal" min="1" max="5000" value="${it.quantidade ?? it.gramas ?? ''}" data-qtd="${k}" placeholder="informe">
+          <select class="fixo" data-un="${k}" style="width:76px"><option value="g" ${(it.unidade || 'g') === 'g' ? 'selected' : ''}>g</option><option value="ml" ${it.unidade === 'ml' ? 'selected' : ''}>ml</option></select>
           <label class="fixo pequeno" style="margin:0"><input type="checkbox" data-habitual="${k}" ${it.salvarHabitual ? 'checked' : ''} style="width:auto;min-height:auto"> porção habitual</label></div>
         <div class="chips">
           ${it.porcao_habitual ? `<button data-usarg="${k}" data-g="${it.porcao_habitual.gramas}">Habitual: ${n0(it.porcao_habitual.gramas)} g</button>` : ''}
           ${medidas.slice(0, 4).map(m => `<button data-usarg="${k}" data-g="${m.gramas}" title="${esc(m.descricao)}">1 ${esc(m.medida)} = ${n0(m.gramas)} g</button>`).join('')}
         </div>
+        ${it.unidade === 'ml' && it.gramas ? `<div class="pequeno">${n0(it.quantidade)} ml ≈ ${n0(it.gramas)} g (densidade ${densidade(it.alimento?.nome)})</div>` : ''}
         <div class="pequeno" style="margin-top:6px">${nut ? `${n0(nut.kcal)} kcal · P ${n1(nut.proteina_g)} g · C ${n1(nut.carboidrato_g)} g · G ${n1(nut.gordura_g)} g · Fibras ${n1(nut.fibra_g)} g` : 'Escolha o alimento e a quantidade para calcular.'}</div>
       </div>`;
     }).join('');
@@ -345,20 +348,23 @@ async function telaConfirmacao(ctx) {
   const ligar = () => {
     $('#cat').onchange = e => ctx.categoria = e.target.value;
     $('#data-ref').onchange = e => ctx.data = e.target.value;
-    tela.querySelectorAll('[data-gramas]').forEach(inp => inp.onchange = () => { const v = Number(inp.value.replace(',', '.')); ctx.itens[inp.dataset.gramas].gramas = v > 0 ? v : null; desenhar(); });
+    const recalc = it => { it.gramas = paraGramas(it.quantidade, it.unidade || 'g', it.alimento?.nome); };
+    tela.querySelectorAll('[data-qtd]').forEach(inp => inp.onchange = () => { const it = ctx.itens[inp.dataset.qtd]; const v = Number(inp.value.replace(',', '.')); it.quantidade = v > 0 ? v : null; recalc(it); desenhar(); });
+    tela.querySelectorAll('select[data-un]').forEach(sel => sel.onchange = () => { const it = ctx.itens[sel.dataset.un]; it.unidade = sel.value;
+      if (it.gramas > 0) it.quantidade = sel.value === 'ml' ? Math.round(it.gramas / densidade(it.alimento?.nome)) : it.gramas; recalc(it); desenhar(); });
     tela.querySelectorAll('[data-habitual]').forEach(c => c.onchange = () => ctx.itens[c.dataset.habitual].salvarHabitual = c.checked);
-    tela.querySelectorAll('[data-usarg]').forEach(b => b.onclick = () => { ctx.itens[b.dataset.usarg].gramas = Number(b.dataset.g); desenhar(); });
+    tela.querySelectorAll('[data-usarg]').forEach(b => b.onclick = () => { const it = ctx.itens[b.dataset.usarg]; it.unidade = 'g'; it.quantidade = it.gramas = Number(b.dataset.g); desenhar(); });
     tela.querySelectorAll('[data-remover]').forEach(b => b.onclick = () => { ctx.itens.splice(+b.dataset.remover, 1); desenhar(); });
-    tela.querySelectorAll('[data-alt]').forEach(b => b.onclick = async () => { const it = ctx.itens[b.dataset.alt]; it.alimento = await alimentoCompleto(+b.dataset.id); it.alimento_id = it.alimento.id; desenhar(); });
+    tela.querySelectorAll('[data-alt]').forEach(b => b.onclick = async () => { const it = ctx.itens[b.dataset.alt]; it.alimento = await alimentoCompleto(+b.dataset.id); it.alimento_id = it.alimento.id; it.gramas = paraGramas(it.quantidade ?? it.gramas, it.unidade || 'g', it.alimento.nome); desenhar(); });
     tela.querySelectorAll('[data-trocar]').forEach(b => b.onclick = () => escolherAlimento(ctx.itens[b.dataset.trocar].ia?.nome || ctx.itens[b.dataset.trocar].nome || '', async a => {
-      const it = ctx.itens[b.dataset.trocar]; it.alimento = await alimentoCompleto(a.id); it.alimento_id = a.id; desenhar(); }, desenhar));
+      const it = ctx.itens[b.dataset.trocar]; it.alimento = await alimentoCompleto(a.id); it.alimento_id = a.id; it.gramas = paraGramas(it.quantidade ?? it.gramas, it.unidade || 'g', a.nome); desenhar(); }, desenhar));
     $('#add').onclick = () => escolherAlimento('', async a => { ctx.itens.push({ nome: a.nome, alimento_id: a.id, alimento: await alimentoCompleto(a.id), gramas: null }); desenhar(); }, desenhar);
     $('#cancelar').onclick = async () => { if (ctx.fotoCaminho && confirm('Descartar esta foto?')) await sb.storage.from('fotos-refeicoes').remove([ctx.fotoCaminho]); ir('hoje'); };
     $('#salvar').onclick = async () => {
       $('#salvar').disabled = true;
       try {
         await salvarRefeicao({ data: ctx.data || estado.dia, categoria: ctx.categoria, origem: ctx.origem, fotoCaminho: ctx.fotoCaminho, ia: ctx.ia,
-          itens: ctx.itens.map(i => ({ alimento_id: i.alimento.id, nome_exibido: i.alimento.nome, gramas: i.gramas, ia: i.ia, salvarHabitual: i.salvarHabitual })) });
+          itens: ctx.itens.map(i => ({ alimento_id: i.alimento.id, nome_exibido: i.alimento.nome, gramas: i.gramas, unidade: i.unidade || 'g', quantidade: i.quantidade ?? i.gramas, ia: i.ia, salvarHabitual: i.salvarHabitual })) });
         aviso('Refeição salva'); estado.dia = ctx.data || estado.dia; ir('hoje');
       } catch (e) { falha(e); $('#salvar').disabled = false; }
     };
@@ -383,7 +389,7 @@ async function salvarRefeicao({ data, categoria, origem, fotoCaminho = null, ia 
   const iaResumo = ia ? { modelo: ia.modelo, itens: ia.itens?.map(({ alternativas, alimento, ...r }) => r), perguntas: ia.perguntas, avisos: ia.avisos, oleos_molhos: ia.oleos_molhos, resposta_bruta: ia.resposta_bruta } : null;
   const ref = await q(sb.from('refeicoes').insert({ data, categoria, origem, foto_caminho: fotoCaminho, ia_resposta: iaResumo, ia_modelo: ia?.modelo ?? null }).select('id').single());
   const linhas = itens.map(i => ({
-    refeicao_id: ref.id, alimento_id: i.alimento_id, nome_exibido: i.nome_exibido, gramas: i.gramas,
+    refeicao_id: ref.id, alimento_id: i.alimento_id, nome_exibido: i.nome_exibido, gramas: i.gramas, unidade: i.unidade || 'g', quantidade: i.quantidade ?? i.gramas,
     ia_nome: i.ia?.nome ?? null, ia_alimento_id: i.ia?.alimento_id ?? null, ia_gramas: i.ia?.gramas ?? null, ia_confianca: i.ia?.confianca ?? null,
     editado_pelo_usuario: !!i.ia && (i.ia.alimento_id !== i.alimento_id || i.ia.gramas !== i.gramas),
   }));
