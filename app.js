@@ -1,8 +1,8 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612191413';
-import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612191413';
-import { CATEGORIAS } from './ia-refeicao.js?v=202612191413';
-import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612191413';
+import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612191417';
+import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612191417';
+import { CATEGORIAS } from './ia-refeicao.js?v=202612191417';
+import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612191417';
 
 const SUPABASE_URL = 'https://jzmxlycvealakdamqtux.supabase.co';
 const SUPABASE_CHAVE_PUBLICA = 'sb_publishable_hWg_xpkQHeUVkgs5akXtUQ_TJCKiIsu'; // chave pública (protegida por RLS)
@@ -141,8 +141,9 @@ async function dadosDoDia(dia) {
     q(sb.from('treinos').select('*').eq('data', dia).order('criado_em')),
   ]);
   const resumoGarmin = (await sb.from('garmin_resumos_diarios').select('*').eq('data', dia)).data?.[0] ?? null;
+  const aguaMl = ((await sb.from('agua_registros').select('ml').eq('data', dia)).data ?? []).reduce((t, r) => t + r.ml, 0);
   const itens = refeicoes.flatMap(r => r.itens_refeicao);
-  return { refeicoes, treinos, resumoGarmin, itens, soma: somarNutrientes(itens.map(i => i.nutrientes)) };
+  return { refeicoes, treinos, resumoGarmin, aguaMl, itens, soma: somarNutrientes(itens.map(i => i.nutrientes)) };
 }
 
 const ICONES = {
@@ -222,6 +223,9 @@ async function telaHoje() {
         <div class="linha"><div><div class="mini-num">${h}h${String(m).padStart(2, '0')}</div><div class="pequeno">dormiu ${hora(sn.sleepStartTimestampLocal)} → acordou ${hora(sn.sleepEndTimestampLocal)}</div></div>
         <div class="pequeno fixo" style="text-align:right">profundo ${Math.round((sn.deepSleepSeconds || 0) / 60)} min<br>REM ${Math.round((sn.remSleepSeconds || 0) / 60)} min<br>acordado ${Math.round((sn.awakeSleepSeconds || 0) / 60)} min</div></div>
         <div class="barra grossa"><i style="width:${Math.min(100, sn.sleepTimeSeconds / alvo * 100)}%"></i></div><div class="pequeno">Meta: 7–9 h · Garmin</div></div>`; })()}
+    <div class="cartao mini"><div class="mini-topo"><span class="ic-verde">💧</span>Água</div>
+      <div class="mini-num">${(d.aguaMl / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 2 })} <small>L de 2,2</small></div>
+      <div class="barra"><i style="width:${Math.min(100, d.aguaMl / 2200 * 100)}%;background:#22d3ee"></i></div><div class="pequeno">${Math.round(d.aguaMl / 1100 * 10) / 10} de 2 garrafas · widget</div></div>
     <div class="cartao mini"><div class="mini-topo"><span class="ic-verde">${ICONES.passos}</span>Passos</div>
       <div class="mini-num">${g?.passos != null ? n0(g.passos) : '—'}</div><div class="pequeno">${g ? 'Garmin' : 'Sincronize o Garmin'}</div></div>
     <div class="cartao mini"><div class="mini-topo"><span class="ic-verde">${ICONES.coracao}</span>Coração</div>
