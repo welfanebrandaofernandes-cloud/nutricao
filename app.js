@@ -71,6 +71,7 @@ const telas = { hoje: telaHoje, treinos: telaTreinos, foto: iniciarFoto, peso: t
 document.querySelectorAll('#abas button').forEach(b => b.onclick = () => ir(b.dataset.aba));
 function ir(aba) {
   if (aba === 'foto') return iniciarFoto();
+  if (aba === 'lancar') return telaLancar(estado.dia === hojeISO() ? categoriaPeloHorario() : 'almoco').catch(falha);
   estado.aba = aba;
   document.querySelectorAll('#abas button').forEach(b => b.classList.toggle('ativa', b.dataset.aba === aba));
   $('#topo-extra').innerHTML = '';
@@ -144,64 +145,115 @@ async function dadosDoDia(dia) {
   return { refeicoes, treinos, resumoGarmin, itens, soma: somarNutrientes(itens.map(i => i.nutrientes)) };
 }
 
-async function telaHoje() {
-  $('#titulo').textContent = estado.dia === hojeISO() ? 'Hoje' : dataBR(estado.dia);
-  $('#topo-extra').innerHTML = `<button class="fantasma" id="ant">◀</button><input type="date" id="dia" value="${estado.dia}" style="width:150px"><button class="fantasma" id="prox">▶</button>`;
-  $('#ant').onclick = () => { estado.dia = somaDias(estado.dia, -1); telaHoje().catch(falha); };
-  $('#prox').onclick = () => { estado.dia = somaDias(estado.dia, 1); telaHoje().catch(falha); };
-  $('#dia').onchange = e => { estado.dia = e.target.value || hojeISO(); telaHoje().catch(falha); };
-  carregando();
-  const p = estado.perfil || {};
-  const [d, peso] = await Promise.all([dadosDoDia(estado.dia), pesoAtual(estado.dia)]);
-  const t = d.soma.total;
-  const gasto = calcularGasto(p, peso, d.treinos, d.resumoGarmin);
-  const bal = gasto ? balanco(t.kcal || 0, gasto.total) : null;
-  const meta = (v, m, cor, nome, un = 'g') => {
-    const pct = m ? Math.min(100, (v || 0) / m * 100) : 0;
-    const falta = m ? Math.max(0, m - (v || 0)) : null;
-    return `<div><div class="rotulo">${nome}</div><div><b>${n0(v)}</b>${m ? ` / ${m} ${un}` : ` ${un}`}</div>
-      <div class="barra"><i style="width:${pct}%;background:${cor}"></i></div>
-      <div class="pequeno">${m ? (falta > 0 ? `faltam ${n0(falta)} ${un}` : 'meta atingida') : 'sem meta'}</div></div>`;
-  };
-  const textoBal = !bal ? 'Complete o perfil para calcular.' :
-    bal.situacao === 'deficit' ? `Déficit estimado de ${n0(-bal.saldo)} kcal` : bal.situacao === 'superavit' ? `Superávit estimado de ${n0(bal.saldo)} kcal` : 'Próximo da manutenção';
+const ICONES = {
+  fogo: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22c4 0 7-3 7-7 0-3-2-6-4-8 0 2-1 4-3 4 0-3-1-6-4-9 0 4-3 7-3 11 0 5 3 9 7 9z"/></svg>',
+  alvo: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg>',
+  folha: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 19c0-8 6-14 15-14 0 9-6 15-14 15M5 19l7-7"/></svg>',
+  passos: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M7 16c-2 0-3-2-3-5s1-6 3-6 3 3 3 6-1 5-3 5zM7 16v3M17 13c-2 0-3-2-3-4s1-5 3-5 3 2 3 5-1 4-3 4zM17 13v3"/></svg>',
+  coracao: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/></svg>',
+  raio: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>',
+  balanca: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v18M5 7h14M5 7l-3 7a3 3 0 0 0 6 0zM19 7l-3 7a3 3 0 0 0 6 0z"/></svg>',
+  talher: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M17 3c-2 1-3 4-3 7h3v11"/></svg>',
+  seta: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m9 6 6 6-6 6"/></svg>',
+};
+const COR_REF = { cafe_da_manha: '#fef3c7', lanche_da_manha: '#e0f2fe', almoco: '#dcfce7', lanche_da_tarde: '#fce7f3', jantar: '#ede9fe', ceia: '#e2e8f0' };
 
-  let html = `<div class="cartao"><div class="grade">
-      <div><div class="rotulo">Consumidas</div><div class="numero">${n0(t.kcal || 0)}</div><div class="pequeno">kcal</div></div>
-      <div><div class="rotulo">Restantes</div><div class="numero">${p.meta_kcal ? n0(p.meta_kcal - (t.kcal || 0)) : '—'}</div><div class="pequeno">meta ${p.meta_kcal ? n0(p.meta_kcal) : '—'} kcal</div></div>
-      <div><div class="rotulo">Exercícios</div><div class="numero">${gasto ? n0(gasto.exercicios) : '—'}</div><div class="pequeno">kcal ativas</div></div>
-      <div><div class="rotulo">Saldo</div><div class="numero" style="color:${bal?.situacao === 'deficit' ? 'var(--ok)' : bal?.situacao === 'superavit' ? 'var(--alerta)' : 'inherit'}">${bal ? (bal.saldo > 0 ? '+' : '') + n0(bal.saldo) : '—'}</div><div class="pequeno">kcal</div></div>
+function anel(pct) {
+  const r = 52, c = 2 * Math.PI * r, p = Math.max(0, Math.min(100, pct));
+  return `<svg viewBox="0 0 120 120" class="anel"><circle cx="60" cy="60" r="${r}" stroke="var(--verde-claro)" stroke-width="10" fill="none"/>
+    <circle cx="60" cy="60" r="${r}" stroke="${pct > 110 ? 'var(--alerta)' : 'var(--verde)'}" stroke-width="10" fill="none" stroke-linecap="round"
+      stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - p / 100)}" transform="rotate(-90 60 60)"/></svg>`;
+}
+
+async function telaHoje() {
+  const p = estado.perfil || {};
+  $('#titulo').innerHTML = `Olá, ${esc((p.nome || '').split(' ')[0] || 'tudo bem')}`;
+  $('#topo-extra').innerHTML = `<button class="redondo" id="ir-perfil" aria-label="Perfil">👤</button>`;
+  $('#ir-perfil').onclick = () => ir('perfil');
+  carregando();
+  const [d, peso] = await Promise.all([dadosDoDia(estado.dia), pesoAtual(estado.dia)]);
+  const t = d.soma.total, kcal = t.kcal || 0, meta = p.meta_kcal || null;
+  const gasto = calcularGasto(p, peso, d.treinos, d.resumoGarmin);
+  const bal = gasto ? balanco(kcal, gasto.total) : null;
+  const pct = meta ? Math.round(kcal / meta * 100) : 0;
+  const status = !meta ? 'Defina sua meta no Perfil' : pct < 50 ? 'Bom começo, continue registrando' : pct <= 105 ? 'Você está no caminho certo!' : 'Acima da meta de hoje';
+  const macro = (nome, v, m, cor, ic) => `<div class="macro"><div class="linha-mini"><span class="ic-mini" style="color:${cor}">${ic}</span><div><div class="rotulo">${nome}</div>
+      <div class="valor-mini">${n0(v)}${m ? ` / ${m} g` : ' g'}</div></div></div><div class="barra"><i style="width:${m ? Math.min(100, (v || 0) / m * 100) : 0}%;background:${cor}"></i></div></div>`;
+  const ehHoje = estado.dia === hojeISO();
+  const g = d.resumoGarmin;
+
+  let html = `<div class="sub-topo">${ehHoje ? 'Vamos fazer um ótimo dia!' : ''}</div>
+  <div class="data-linha"><div><div class="data-grande">${ehHoje ? 'Hoje' : esc(dataBR(estado.dia))}, ${new Date(estado.dia + 'T12:00:00').toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' })}</div>
+    <div class="pequeno">Toque nas setas para ver outros dias</div></div>
+    <div class="seletor-data"><button class="redondo" id="ant">‹</button><input type="date" id="dia" value="${estado.dia}"><button class="redondo" id="prox">›</button></div></div>
+
+  <div class="cartao destaque">
+    <div class="topo-destaque">
+      <div class="anel-caixa">${anel(pct)}<div class="anel-texto"><div class="pequeno">Meta do dia</div><div class="anel-num">${meta ? pct : '—'}<small>%</small></div><div class="verde-txt">${meta ? (pct <= 105 ? 'Continue assim' : 'Passou da meta') : ''}</div></div></div>
+      <div class="lado-destaque">
+        <div class="titulo-destaque">${status}</div>
+        <div class="pequeno">${d.itens.length} alimentos em ${new Set(d.refeicoes.map(r => r.categoria)).size} de 6 refeições</div>
+        <div class="barra grossa"><i style="width:${Math.min(100, pct)}%"></i></div>
+        <div class="tres">
+          <div><span class="ic-circ">${ICONES.fogo}</span><div class="rotulo">CONSUMIDAS</div><div class="num">${n0(kcal)}</div><div class="pequeno">kcal</div></div>
+          <div><span class="ic-circ">${ICONES.alvo}</span><div class="rotulo">META</div><div class="num">${meta ? n0(meta) : '—'}</div><div class="pequeno">kcal</div></div>
+          <div><span class="ic-circ">${ICONES.folha}</span><div class="rotulo">RESTAM</div><div class="num">${meta ? n0(Math.max(0, meta - kcal)) : '—'}</div><div class="pequeno">kcal</div></div>
+        </div></div></div>
+    <div class="macros">
+      ${macro('Carboidratos', t.carboidrato_g, p.meta_carboidrato_g, '#65a30d', '🌾')}
+      ${macro('Proteínas', t.proteina_g, p.meta_proteina_g, '#16a34a', '🥩')}
+      ${macro('Gorduras', t.gordura_g, p.meta_gordura_g, '#0d9488', '💧')}
+      ${macro('Fibras', t.fibra_g, p.meta_fibra_g, '#84cc16', '🥦')}
     </div></div>
-    <div class="linha" style="margin-bottom:12px"><button id="b-foto">➕ Lançar refeição</button><button class="secundario" id="b-treino">🏃 Registrar treino</button></div>
-    <div class="cartao"><h2>Macronutrientes</h2><div class="grade">
-      ${meta(t.proteina_g, p.meta_proteina_g, 'var(--proteina)', 'Proteínas')}
-      ${meta(t.carboidrato_g, p.meta_carboidrato_g, 'var(--carbo)', 'Carboidratos')}
-      ${meta(t.gordura_g, p.meta_gordura_g, 'var(--gordura)', 'Gorduras')}
-      ${meta(t.fibra_g, p.meta_fibra_g, 'var(--fibra)', 'Fibras')}
-    </div>
-    <p class="pequeno">Saturadas: ${n1(t.gordura_saturada_g)} g · Trans: ${n1(t.gordura_trans_g)} g${d.soma.itensSemDado.gordura_trans_g ? ` (sem dado em ${d.soma.itensSemDado.gordura_trans_g} itens)` : ''}</p></div>
-    <div class="cartao"><h2>Balanço calórico</h2>
-      ${gasto ? `<table>
-        <tr><td>Calorias ingeridas</td><td class="n">${n0(t.kcal || 0)}</td></tr>
-        <tr><td>Metabolismo basal (${gasto.formula})</td><td class="n">${n0(gasto.tmb)}</td></tr>
-        <tr><td>${gasto.metodo === 'componentes' ? 'Dia a dia (fora dos treinos)' : 'Atividade (fator total, já inclui treinos)'}</td><td class="n">${n0(gasto.diaADia)}</td></tr>
-        <tr><td>Exercícios (calorias ativas)</td><td class="n">${n0(gasto.exercicios)}</td></tr>
-        <tr><th>Gasto total estimado</th><th class="n">${n0(gasto.total)}</th></tr>
-        <tr><th>${textoBal}</th><th class="n">${bal.saldo > 0 ? '+' : ''}${n0(bal.saldo)}</th></tr></table>
-        ${d.resumoGarmin ? `<p class="pequeno">⌚ Garmin neste dia: total ${n0(d.resumoGarmin.kcal_totais)} kcal · ativas ${n0(d.resumoGarmin.kcal_ativas)} · FC repouso ${d.resumoGarmin.fc_repouso ?? '—'} bpm${p.metodo_gasto !== 'garmin' ? ' (só para comparação; escolha o método Garmin no Perfil para usar este total)' : ''}</p>` : ''}
-        <p class="pequeno">${esc(gasto.observacao)} O gasto é uma estimativa (erro típico de ±10%). Peso usado: ${n1(peso)} kg.</p>`
-      : '<p class="pequeno">Preencha altura, data de nascimento, sexo e peso no Perfil.</p>'}
-    </div>`;
+
+  <div class="grade-cartoes">
+    <div class="cartao mini"><div class="mini-topo"><span class="ic-verde">${ICONES.raio}</span>Exercícios</div>
+      <div class="mini-num">${gasto ? n0(gasto.exercicios) : '—'} <small>kcal</small></div>
+      <div class="pequeno">${d.treinos.length ? d.treinos.map(x => `${x.origem === 'garmin' ? '⌚ ' : ''}${esc(TIPOS[x.tipo] || x.tipo)} ${n0(x.duracao_min)} min`).join(' · ') : 'Nenhum treino'}</div>
+      <button class="link-verde" id="b-treino">+ Registrar</button></div>
+    <div class="cartao mini"><div class="mini-topo"><span class="ic-verde">${ICONES.balanca}</span>Saldo</div>
+      <div class="mini-num" style="color:${bal?.situacao === 'deficit' ? 'var(--verde)' : bal?.situacao === 'superavit' ? 'var(--alerta)' : 'inherit'}">${bal ? (bal.saldo > 0 ? '+' : '') + n0(bal.saldo) : '—'} <small>kcal</small></div>
+      <div class="pequeno">${!bal ? 'Complete o perfil' : bal.situacao === 'deficit' ? 'Déficit estimado' : bal.situacao === 'superavit' ? 'Superávit estimado' : 'Manutenção'} · gasto ${gasto ? n0(gasto.total) : '—'}</div></div>
+    <div class="cartao mini"><div class="mini-topo"><span class="ic-verde">${ICONES.passos}</span>Passos</div>
+      <div class="mini-num">${g?.passos != null ? n0(g.passos) : '—'}</div><div class="pequeno">${g ? 'Garmin' : 'Sincronize o Garmin'}</div></div>
+    <div class="cartao mini"><div class="mini-topo"><span class="ic-verde">${ICONES.coracao}</span>Coração</div>
+      <div class="mini-num">${g?.fc_repouso ?? '—'} <small>bpm</small></div><div class="pequeno">FC de repouso${g?.kcal_totais ? ` · total ${n0(g.kcal_totais)} kcal` : ''}</div></div>
+  </div>
+
+  <div class="secao-titulo"><h2>Refeições de hoje</h2><button class="link-verde" id="b-foto">+ LANÇAR</button></div>`;
 
   for (const [cat, nome] of Object.entries(CATEGORIAS)) {
     const refs = d.refeicoes.filter(r => r.categoria === cat);
     const itens = refs.flatMap(r => r.itens_refeicao.map(i => ({ ...i, refeicao_id: r.id })));
+    if (!itens.length) {
+      html += `<div class="refeicao vazia"><span class="ic-ref" style="background:${COR_REF[cat]}">${ICONES.talher}</span>
+        <div class="ref-corpo"><div class="rotulo">${nome.toUpperCase()}</div><div>Ainda não lançado</div></div>
+        <button class="mais-verde" data-add="${cat}" aria-label="Lançar ${nome}">+</button></div>`;
+      continue;
+    }
     const s = somarNutrientes(itens.map(i => i.nutrientes)).total;
-    html += `<div class="cartao"><div class="linha"><h2 style="margin:0">${nome}</h2><span class="fixo pequeno">${itens.length ? `${n0(s.kcal)} kcal · P ${n0(s.proteina_g)} g` : ''}</span></div>
+    html += `<details class="refeicao"><summary><span class="ic-ref" style="background:${COR_REF[cat]}">${ICONES.talher}</span>
+      <div class="ref-corpo"><div class="rotulo">${nome.toUpperCase()}</div><div class="ref-nome">${esc(itens.slice(0, 2).map(i => i.nome_exibido.split(',')[0]).join(', '))}${itens.length > 2 ? ` +${itens.length - 2}` : ''}</div>
+      <div class="pequeno">${n0(s.kcal)} kcal · P ${n0(s.proteina_g)} g · C ${n0(s.carboidrato_g)} g · G ${n0(s.gordura_g)} g</div></div><span class="seta">${ICONES.seta}</span></summary>
       ${itens.map(i => `<div class="item linha"><div><div>${esc(i.nome_exibido)}</div><div class="pequeno">${n0(i.quantidade ?? i.gramas)} ${i.unidade || 'g'} · ${n0(i.nutrientes.kcal)} kcal · P ${n1(i.nutrientes.proteina_g)} · C ${n1(i.nutrientes.carboidrato_g)} · G ${n1(i.nutrientes.gordura_g)}</div></div>
         <button class="fantasma fixo" data-editar="${i.id}" data-g="${i.quantidade ?? i.gramas}" data-un="${i.unidade || 'g'}" data-nome="${esc(i.nome_exibido)}">✏️</button><button class="fantasma fixo" data-apagar="${i.id}" data-ref="${i.refeicao_id}">🗑️</button></div>`).join('')}
-      <div class="chips"><button data-add="${cat}">+ Lançar</button>${refs.length ? `<button data-repetir="${cat}">Repetir em outro dia</button><button data-fav="${cat}">⭐ Favoritar</button>` : ''}<button data-usarfav="${cat}">Usar favorita</button></div></div>`;
+      <div class="chips"><button data-add="${cat}">+ Lançar</button><button data-repetir="${cat}">Repetir em outro dia</button><button data-fav="${cat}">⭐ Favoritar</button><button data-usarfav="${cat}">Usar favorita</button></div></details>`;
   }
+
+  html += `<button class="botao-escuro" id="b-favs">Refeições favoritas <span>${ICONES.seta}</span></button>`;
+
+  const textoBal = !bal ? '' : bal.situacao === 'deficit' ? `Déficit estimado de ${n0(-bal.saldo)} kcal` : bal.situacao === 'superavit' ? `Superávit estimado de ${n0(bal.saldo)} kcal` : 'Próximo da manutenção';
+  html += `<div class="cartao"><details><summary>Como o gasto foi calculado</summary>
+      ${gasto ? `<table>
+        <tr><td>Calorias ingeridas</td><td class="n">${n0(kcal)}</td></tr>
+        <tr><td>Metabolismo basal (${gasto.formula})</td><td class="n">${n0(gasto.tmb)}</td></tr>
+        <tr><td>${gasto.metodo === 'garmin' ? 'Atividade do dia (Garmin)' : gasto.metodo === 'componentes' ? 'Dia a dia (fora dos treinos)' : 'Atividade (fator total, já inclui treinos)'}</td><td class="n">${n0(gasto.diaADia)}</td></tr>
+        <tr><td>Exercícios (calorias ativas)</td><td class="n">${n0(gasto.exercicios)}</td></tr>
+        <tr><th>Gasto total estimado</th><th class="n">${n0(gasto.total)}</th></tr>
+        <tr><th>${textoBal}</th><th class="n">${bal.saldo > 0 ? '+' : ''}${n0(bal.saldo)}</th></tr></table>
+        ${g ? `<p class="pequeno">⌚ Garmin neste dia: total ${n0(g.kcal_totais)} kcal · ativas ${n0(g.kcal_ativas)} · FC repouso ${g.fc_repouso ?? '—'} bpm${p.metodo_gasto !== 'garmin' ? ' (só para comparação; escolha o método Garmin no Perfil para usar este total)' : ''}</p>` : ''}
+        <p class="pequeno">${esc(gasto.observacao)} O gasto é uma estimativa (erro típico de ±10%). Peso usado: ${n1(peso)} kg.</p>`
+      : '<p class="pequeno">Preencha altura, data de nascimento, sexo e peso no Perfil.</p>'}</details></div>`;
 
   const perc = percentuaisReferencia(t, p.sexo || 'M');
   html += `<div class="cartao"><details><summary>Vitaminas e minerais</summary>
@@ -210,13 +262,18 @@ async function telaHoje() {
       const r = perc[x.chave], semDado = d.soma.itensSemDado[x.chave];
       const valor = r.ingerido == null ? (d.itens.length ? 'sem dado' : '—') : n1(r.ingerido) + (semDado ? '*' : '');
       return `<tr><td>${x.rotulo}${r.limite ? ' (limite)' : ''}</td><td class="n">${valor} ${r.ingerido == null ? '' : x.unidade}</td><td class="n">${n1(r.referencia)}</td>
-        <td class="n" style="color:${r.percentual == null ? 'inherit' : r.limite ? (r.percentual > 100 ? 'var(--erro)' : 'inherit') : r.percentual < 50 ? 'var(--alerta)' : 'var(--ok)'}">${r.percentual == null ? '—' : r.percentual + '%'}</td></tr>`;
+        <td class="n" style="color:${r.percentual == null ? 'inherit' : r.limite ? (r.percentual > 100 ? 'var(--erro)' : 'inherit') : r.percentual < 50 ? 'var(--alerta)' : 'var(--verde)'}">${r.percentual == null ? '—' : r.percentual + '%'}</td></tr>`;
     }).join('')}</table>
-    <p class="pequeno">* parte dos alimentos não tem esse dado na tabela; o valor real pode ser maior. "sem dado": a TACO não publica esse nutriente (vitaminas D, E, K, B9, B12 e selênio). Referências: ${FONTE_REFERENCIAS}.</p></details></div>`;
+    <p class="pequeno">* parte dos alimentos não tem esse dado na tabela. "sem dado": a TACO não publica esse nutriente (vitaminas D, E, K, B9, B12 e selênio). Referências: ${FONTE_REFERENCIAS}.</p></details></div>
+  <div class="nota-verde">🌿 Valores nutricionais são estimativas baseadas na TACO e em medidas caseiras. Confira as porções para mais precisão.</div>`;
   tela.innerHTML = html;
 
-  $('#b-foto').onclick = () => telaLancar(estado.dia === hojeISO() ? categoriaPeloHorario() : 'almoco');
+  $('#ant').onclick = () => { estado.dia = somaDias(estado.dia, -1); telaHoje().catch(falha); };
+  $('#prox').onclick = () => { estado.dia = somaDias(estado.dia, 1); telaHoje().catch(falha); };
+  $('#dia').onchange = e => { estado.dia = e.target.value || hojeISO(); telaHoje().catch(falha); };
+  $('#b-foto').onclick = () => telaLancar(ehHoje ? categoriaPeloHorario() : 'almoco');
   $('#b-treino').onclick = () => ir('treinos');
+  $('#b-favs').onclick = () => usarFavorita(ehHoje ? categoriaPeloHorario() : 'almoco');
   tela.querySelectorAll('[data-apagar]').forEach(b => b.onclick = async () => {
     if (!confirm('Excluir este alimento?')) return;
     try {
