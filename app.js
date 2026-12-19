@@ -50,8 +50,10 @@ function semDuplicados(treinos) {
 }
 function calcularGasto(p, peso, treinosBrutos, resumoGarmin = null) {
   const treinos = semDuplicados(treinosBrutos);
-  if (p.metodo_gasto === 'garmin' && resumoGarmin?.kcal_totais) {
-    const ex = treinos.reduce((s, t) => s + (t.kcal_ativas ?? 0), 0);
+  const exG = treinos.reduce((s, t) => s + (t.kcal_ativas ?? 0), 0);
+  // Só usa o total do relógio em dia já encerrado e coerente (o dia atual ainda está incompleto).
+  if (p.metodo_gasto === 'garmin' && resumoGarmin?.kcal_totais && resumoGarmin.data < hojeISO() && resumoGarmin.kcal_totais >= (resumoGarmin.kcal_basal ?? 0) + exG) {
+    const ex = exG;
     return { metodo: 'garmin', tmb: resumoGarmin.kcal_basal ?? 0, diaADia: resumoGarmin.kcal_totais - (resumoGarmin.kcal_basal ?? 0) - ex, exercicios: ex,
       exerciciosIgnorados: 0, total: resumoGarmin.kcal_totais, formula: 'Garmin',
       observacao: 'Total do dia medido pelo relógio (já inclui basal e treinos; nada foi somado de novo). No dia atual o valor ainda cresce até a meia-noite.' };
