@@ -1,8 +1,8 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from 'nutrientes.js';
-import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from 'calculos.js';
-import { CATEGORIAS } from 'ia-refeicao.js';
-import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from 'frase.js';
+import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js';
+import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js';
+import { CATEGORIAS } from './ia-refeicao.js';
+import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js';
 
 const SUPABASE_URL = 'https://jzmxlycvealakdamqtux.supabase.co';
 const SUPABASE_CHAVE_PUBLICA = 'sb_publishable_hWg_xpkQHeUVkgs5akXtUQ_TJCKiIsu'; // chave pública (protegida por RLS)
