@@ -1,8 +1,8 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612191417';
-import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612191417';
-import { CATEGORIAS } from './ia-refeicao.js?v=202612191417';
-import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612191417';
+import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from 'nutrientes.js';
+import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from 'calculos.js';
+import { CATEGORIAS } from 'ia-refeicao.js';
+import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from 'frase.js';
 
 const SUPABASE_URL = 'https://jzmxlycvealakdamqtux.supabase.co';
 const SUPABASE_CHAVE_PUBLICA = 'sb_publishable_hWg_xpkQHeUVkgs5akXtUQ_TJCKiIsu'; // chave pública (protegida por RLS)
@@ -31,7 +31,14 @@ async function alimentoCompleto(id) {
 }
 async function buscarAlimentos(termo) {
   if (!termo || termo.trim().length < 2) return [];
-  return q(sb.rpc('buscar_alimentos', { termo: termo.trim(), limite: 20 }));
+  const t = termo.trim();
+  let r = await q(sb.rpc('buscar_alimentos', { termo: t, limite: 20 }));
+  if (!r.some(x => x.completo) && t.length >= 3) {
+    // TACO não tem: procura nos rótulos (Open Food Facts), que ficam guardados e entram na busca normal
+    const { data } = await sb.functions.invoke('buscar-produtos', { body: { termo: t } }).catch(() => ({}));
+    if (data?.itens?.length) r = await q(sb.rpc('buscar_alimentos', { termo: t, limite: 20 }));
+  }
+  return r;
 }
 
 // ---------------- perfil e gasto ----------------
@@ -554,7 +561,7 @@ async function telaConfirmacao(ctx) {
   desenhar();
 }
 
-const ROTULO_FONTE = { PREPARACAO: 'preparação', USUARIO: 'seu', USDA: 'USDA', TACO: 'TACO' };
+const ROTULO_FONTE = { OFF: 'rótulo (Open Food Facts)',  PREPARACAO: 'preparação', USUARIO: 'seu', USDA: 'USDA', TACO: 'TACO' };
 function escolherAlimento(termoInicial, aoEscolher, aoCancelar) {
   tela.innerHTML = `<div class="cartao"><h2>Buscar alimento</h2><input id="busca" placeholder="ex.: ovo mexido, café com leite, arroz" value="${esc(termoInicial)}">
     <div class="lista-busca" id="res"></div>

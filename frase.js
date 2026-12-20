@@ -46,7 +46,8 @@ export function interpretarFrase(frase) {
     if (unidade === 'kg') { quantidade *= 1000; unidade = 'g'; }
     if (unidade === 'l') { quantidade *= 1000; unidade = 'ml'; }
     for (const [re, nome] of PREPAROS) if (re.test(s)) { preparo = preparo ?? nome; if (nome === 'air fryer') s = s.replace(re, ' '); }
-    const alimento = s.replace(RUIDO, ' ').replace(/^\s*(de|do|da)\s+/, '').replace(/\s+/g, ' ').trim();
+    const alimento = s.replace(RUIDO, ' ').replace(/^\s*(de|do|da)\s+/, '').replace(/\s+/g, ' ').trim()
+      .split(' ').map(w => (w === "paes" ? "pao" : w.length > 3 && /[aoiu]s$/.test(w) ? w.slice(0, -1) : w)).join(' ');   // ovos mexidos -> ovo mexido
     // número grande sem unidade ("80 de batata") = gramas; pequeno ("2 ovos") = unidades
     if (quantidade != null && unidade == null) unidade = quantidade >= 10 ? 'g' : 'unidade';
     return { original, alimento, quantidade, unidade, preparo };
