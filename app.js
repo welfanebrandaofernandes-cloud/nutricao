@@ -1,12 +1,14 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612201200';
-import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612201200';
-import { CATEGORIAS } from './ia-refeicao.js?v=202612201200';
-import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612201200';
+import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612201230';
+import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612201230';
+import { CATEGORIAS } from './ia-refeicao.js?v=202612201230';
+import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612201230';
 
 const SUPABASE_URL = 'https://jzmxlycvealakdamqtux.supabase.co';
 const SUPABASE_CHAVE_PUBLICA = 'sb_publishable_hWg_xpkQHeUVkgs5akXtUQ_TJCKiIsu'; // chave pública (protegida por RLS)
 const sb = createClient(SUPABASE_URL, SUPABASE_CHAVE_PUBLICA);
+const DONO_GARMIN = '0df9ec61-5660-4aae-a033-71c15c6e5f5f'; // só a conta principal tem relógio Garmin ligado
+const temGarmin = () => estado.usuario?.id === DONO_GARMIN;
 
 // ---------------- utilidades ----------------
 const $ = s => document.querySelector(s);
@@ -123,7 +125,7 @@ function telaLogin(msg = '') {
     <label>Senha</label><input id="senha" type="password" autocomplete="current-password">
     <div class="linha" style="margin-top:12px"><button id="entrar">Entrar</button><button class="secundario" id="cadastrar">Criar conta</button></div>
     <button class="fantasma" id="esqueci" style="margin-top:6px">Esqueci minha senha</button>
-    <p class="pequeno">Sistema de uso pessoal: só o primeiro cadastro é aceito.</p></div>`;
+    <p class="pequeno">Acesso restrito: só e-mails autorizados conseguem criar conta.</p></div>`;
   $('#esqueci').onclick = async () => {
     const email = $('#email').value.trim();
     if (!email) return telaLogin('Digite seu e-mail e toque de novo em "Esqueci minha senha".');
@@ -138,7 +140,7 @@ function telaLogin(msg = '') {
     const senha = $('#senha').value;
     if (senha.length < 8) return telaLogin('A senha precisa ter pelo menos 8 caracteres.');
     const { data, error } = await sb.auth.signUp({ email: $('#email').value.trim(), password: senha, options: { emailRedirectTo: location.origin + location.pathname } });
-    if (error) return telaLogin(error.message.includes('Database error') ? 'Cadastro fechado: este sistema já tem dono.' : error.message);
+    if (error) return telaLogin(error.message.includes('Database error') ? 'Cadastro fechado: este e-mail não está autorizado.' : error.message);
     telaLogin(data.session ? '' : 'Conta criada. Abra o link de confirmação enviado ao seu e-mail e depois entre aqui.');
   };
 }
@@ -150,7 +152,7 @@ async function iniciar() {
   estado.usuario = session.user;
   estado.perfil = (await q(sb.from('perfis').select('*').eq('usuario_id', session.user.id))).at(0) || null;
   $('#abas').classList.remove('oculto');
-  try { if (Date.now() - Number(localStorage.getItem('ultimaSincGarmin') || 0) > 2 * 3600 * 1000) sincronizarGarmin(3).catch(() => {}); } catch {}
+  try { if (temGarmin() && Date.now() - Number(localStorage.getItem('ultimaSincGarmin') || 0) > 2 * 3600 * 1000) sincronizarGarmin(3).catch(() => {}); } catch {}
   ir(perfilCompleto(estado.perfil) ? 'hoje' : 'perfil');
   if (!perfilCompleto(estado.perfil)) aviso('Preencha seu perfil para os cálculos funcionarem.');
 }
@@ -708,10 +710,10 @@ async function telaTreinos() {
   const lista = await q(sb.from('treinos').select('*').order('data', { ascending: false }).order('criado_em', { ascending: false }).limit(60));
   const ultima = (await sb.from('garmin_sincronizacoes').select('*').order('criado_em', { ascending: false }).limit(1)).data?.[0];
   const garminIds = new Set(lista.filter(t => t.origem === 'garmin').map(t => t.data + t.tipo));
-  tela.innerHTML = `<div class="cartao"><h2>⌚ Garmin</h2>
+  tela.innerHTML = (temGarmin() ? `<div class="cartao"><h2>⌚ Garmin</h2>
     <div class="linha"><button id="g-sinc">🔄 Sincronizar</button><select id="g-dias" class="fixo" style="width:120px"><option value="7">7 dias</option><option value="30">30 dias</option></select></div>
     <p class="pequeno">${ultima ? `Última sincronização: ${new Date(ultima.criado_em).toLocaleString('pt-BR')} — ${ultima.erro ? esc(ultima.erro) : `${ultima.atividades} atividades e ${ultima.resumos} dias importados`}` : 'Ainda não sincronizado.'}</p></div>
-    <div class="cartao"><h2>Registrar treino manualmente</h2>
+` : '') + `    <div class="cartao"><h2>Registrar treino manualmente</h2>
     <div class="linha"><div><label>Data</label><input type="date" id="t-data" value="${estado.dia}"></div>
       <div><label>Tipo</label><select id="t-tipo">${Object.entries(TIPOS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div></div>
     <div class="linha"><div><label>Duração (min)</label><input id="t-dur" type="number" inputmode="decimal"></div><div><label>Distância (km)</label><input id="t-dist" type="number" inputmode="decimal"></div></div>
@@ -732,7 +734,7 @@ async function telaTreinos() {
     if (reg.kcal_ativas != null && reg.kcal_totais != null && reg.kcal_ativas > reg.kcal_totais) return aviso('Ativas não podem ser maiores que totais');
     try { await q(sb.from('treinos').insert(reg)); aviso('Treino salvo'); telaTreinos(); } catch (e) { falha(e); }
   };
-  $('#g-sinc').onclick = async () => {
+  if ($('#g-sinc')) $('#g-sinc').onclick = async () => {
     $('#g-sinc').disabled = true; $('#g-sinc').textContent = 'Sincronizando…';
     const r = await sincronizarGarmin(Number($('#g-dias').value));
     aviso(r.erro ? r.erro : `${r.atividades} atividades e ${r.resumos} dias importados`); telaTreinos().catch(falha);
