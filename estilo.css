@@ -78,3 +78,8 @@ nav.abas{border-top:0;box-shadow:0 -4px 20px rgba(0,0,0,.06);border-radius:22px 
 nav.abas button.ativa{color:var(--verde-escuro);font-weight:700}
 nav.abas button.central{width:62px;height:62px;border-radius:50%;background:linear-gradient(135deg,#22c55e,#15803d);color:#fff;font-size:32px;margin-top:-30px;box-shadow:0 6px 16px rgba(21,128,61,.35);justify-content:center}
 button{border-radius:14px}
+
+/* aba Controle TG (app separado exibido em quadro) */
+#quadro-tg{position:fixed;left:0;right:0;width:100%;border:0;background:#f6f7fb;z-index:4}
+body.modo-tg main{padding-bottom:0}
+.link-externo{font-size:13px;color:var(--verde-escuro);text-decoration:none;font-weight:600}

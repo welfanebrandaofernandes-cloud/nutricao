@@ -1,8 +1,8 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612200855';
-import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612200855';
-import { CATEGORIAS } from './ia-refeicao.js?v=202612200855';
-import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612200855';
+import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612201200';
+import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612201200';
+import { CATEGORIAS } from './ia-refeicao.js?v=202612201200';
+import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612201200';
 
 const SUPABASE_URL = 'https://jzmxlycvealakdamqtux.supabase.co';
 const SUPABASE_CHAVE_PUBLICA = 'sb_publishable_hWg_xpkQHeUVkgs5akXtUQ_TJCKiIsu'; // chave pública (protegida por RLS)
@@ -74,9 +74,10 @@ function calcularGasto(p, peso, treinosBrutos, resumoGarmin = null) {
 }
 
 // ---------------- navegação ----------------
-const telas = { hoje: telaHoje, treinos: telaTreinos, foto: iniciarFoto, peso: telaPeso, semana: telaSemana, perfil: telaPerfil };
+const telas = { hoje: telaHoje, treinos: telaTreinos, foto: iniciarFoto, peso: telaPeso, semana: telaSemana, perfil: telaPerfil, tg: telaTG };
 document.querySelectorAll('#abas button').forEach(b => b.onclick = () => ir(b.dataset.aba));
 function ir(aba) {
+  if (aba !== 'tg') esconderTG();
   if (aba === 'foto') return iniciarFoto();
   if (aba === 'lancar') return telaLancar(estado.dia === hojeISO() ? categoriaPeloHorario() : 'almoco').catch(falha);
   estado.aba = aba;
@@ -85,8 +86,36 @@ function ir(aba) {
   telas[aba]().catch(falha);
 }
 
+// ---------------- CONTROLE TG (app separado, aberto dentro da aba) ----------------
+// O Controle TG tem banco e login próprios; aqui ele só é exibido. O quadro é criado uma vez e mantido,
+// para não recarregar a cada troca de aba.
+const ENDERECO_TG = '../controle-tg/';
+let quadroTG = null;
+function ajustarQuadroTG() {
+  if (!quadroTG || quadroTG.classList.contains('oculto')) return;
+  const topo = $('header.topo').getBoundingClientRect().bottom, base = $('#abas').offsetHeight;
+  quadroTG.style.top = topo + 'px';
+  quadroTG.style.height = Math.max(200, window.innerHeight - topo - base) + 'px'; // iframe não estica só com top/bottom
+}
+function esconderTG() { quadroTG?.classList.add('oculto'); document.body.classList.remove('modo-tg'); }
+async function telaTG() {
+  $('#titulo').textContent = 'Controle TG';
+  $('#topo-extra').innerHTML = `<a class="link-externo" href="${ENDERECO_TG}" target="_blank" rel="noopener">Abrir em tela cheia ↗</a>`;
+  tela.innerHTML = '';
+  document.body.classList.add('modo-tg');
+  if (!quadroTG) {
+    quadroTG = document.createElement('iframe');
+    quadroTG.id = 'quadro-tg'; quadroTG.title = 'Controle TG'; quadroTG.src = ENDERECO_TG;
+    document.body.append(quadroTG);
+    window.addEventListener('resize', ajustarQuadroTG);
+  }
+  quadroTG.classList.remove('oculto');
+  ajustarQuadroTG();
+}
+
 // ---------------- login ----------------
 function telaLogin(msg = '') {
+  esconderTG();
   $('#abas').classList.add('oculto'); $('#titulo').textContent = 'Nutrição';
   tela.innerHTML = `<div class="cartao"><h2>Entrar</h2>
     ${msg ? `<div class="aviso">${esc(msg)}</div>` : ''}
