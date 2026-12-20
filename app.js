@@ -1,13 +1,13 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612201230';
-import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612201230';
-import { CATEGORIAS } from './ia-refeicao.js?v=202612201230';
-import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612201230';
+import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612201300';
+import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612201300';
+import { CATEGORIAS } from './ia-refeicao.js?v=202612201300';
+import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612201300';
 
-const SUPABASE_URL = 'https://jzmxlycvealakdamqtux.supabase.co';
-const SUPABASE_CHAVE_PUBLICA = 'sb_publishable_hWg_xpkQHeUVkgs5akXtUQ_TJCKiIsu'; // chave pública (protegida por RLS)
+const SUPABASE_URL = 'https://sfykiuewcjhfucbscnkb.supabase.co'; // mesmo banco do Controle TG (login único)
+const SUPABASE_CHAVE_PUBLICA = 'sb_publishable_rgEqFrdGnE3TUQOTKQ-GXQ_0XhlKuTz'; // chave pública (protegida por RLS)
 const sb = createClient(SUPABASE_URL, SUPABASE_CHAVE_PUBLICA);
-const DONO_GARMIN = '0df9ec61-5660-4aae-a033-71c15c6e5f5f'; // só a conta principal tem relógio Garmin ligado
+const DONO_GARMIN = '25c571e2-cb1b-4c7f-b600-8bc2dc216cf4'; // só a conta principal tem relógio Garmin ligado
 const temGarmin = () => estado.usuario?.id === DONO_GARMIN;
 
 // ---------------- utilidades ----------------
@@ -125,7 +125,7 @@ function telaLogin(msg = '') {
     <label>Senha</label><input id="senha" type="password" autocomplete="current-password">
     <div class="linha" style="margin-top:12px"><button id="entrar">Entrar</button><button class="secundario" id="cadastrar">Criar conta</button></div>
     <button class="fantasma" id="esqueci" style="margin-top:6px">Esqueci minha senha</button>
-    <p class="pequeno">Acesso restrito: só e-mails autorizados conseguem criar conta.</p></div>`;
+    <p class="pequeno">Use o mesmo e-mail e senha do Controle TG.</p></div>`;
   $('#esqueci').onclick = async () => {
     const email = $('#email').value.trim();
     if (!email) return telaLogin('Digite seu e-mail e toque de novo em "Esqueci minha senha".');
