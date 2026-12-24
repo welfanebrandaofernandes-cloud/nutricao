@@ -1,8 +1,8 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612241640';
-import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612241640';
-import { CATEGORIAS } from './ia-refeicao.js?v=202612241640';
-import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612241640';
+import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612241700';
+import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612241700';
+import { CATEGORIAS } from './ia-refeicao.js?v=202612241700';
+import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612241700';
 
 const SUPABASE_URL = 'https://sfykiuewcjhfucbscnkb.supabase.co'; // mesmo banco do Controle TG (login único)
 const SUPABASE_CHAVE_PUBLICA = 'sb_publishable_rgEqFrdGnE3TUQOTKQ-GXQ_0XhlKuTz'; // chave pública (protegida por RLS)
@@ -824,7 +824,10 @@ async function telaPeso(periodo = 30) {
 
 // ---------------- SEMANA ----------------
 async function telaSemana(fim = hojeISO()) {
-  $('#titulo').textContent = 'Relatório semanal'; carregando('Calculando a semana…');
+  $('#titulo').textContent = 'Relatório semanal';
+  $('#topo-extra').innerHTML = `<button class="secundario" id="ir-plano" style="width:auto;padding:8px 12px">🍽️ Plano alimentar</button>`;
+  $('#ir-plano').onclick = () => telaPlano().catch(falha);
+  carregando('Calculando a semana…');
   const ini = somaDias(fim, -6), iniAnt = somaDias(fim, -13), fimAnt = somaDias(fim, -7);
   const [refs, treinos, pesos] = await Promise.all([
     q(sb.from('refeicoes').select('data,itens_refeicao(nutrientes)').gte('data', ini).lte('data', fim)),
@@ -1079,4 +1082,64 @@ async function telaTratamento() {
     if (!(v > 30 && v < 300)) return aviso('Meta inválida');
     try { await q(sb.from('tg_pessoas').update({ meta_peso_kg: v }).eq('id', pessoa.id)); aviso('Meta salva'); telaTratamento().catch(falha); } catch (e) { falha(e); }
   };
+}
+
+
+// ---------------- PLANO ALIMENTAR ----------------
+// Cardápio da semana gerado pela IA; calorias e proteínas calculadas pela base do app. Dá para trocar um prato e lançar no diário.
+async function telaPlano(diaSel = null) {
+  $('#titulo').textContent = 'Plano alimentar';
+  $('#topo-extra').innerHTML = `<button class="fantasma" id="pl-voltar" style="width:auto">‹ Semana</button>`;
+  $('#pl-voltar').onclick = () => telaSemana().catch(falha);
+  carregando();
+  const ult = (await q(sb.from('planos_alimentares').select('id,plano,criado_em').order('criado_em', { ascending: false }).limit(1)))[0];
+  const gerar = async () => {
+    carregando('Montando o cardápio da semana… (pode levar até 1 minuto)');
+    try {
+      const { data, error } = await sb.functions.invoke('plano-alimentar', { body: {} });
+      if (error) throw error; if (data?.erro) { aviso(data.erro); return telaPlano(); }
+      telaPlano().catch(falha);
+    } catch (e) { falha(e); telaPlano(); }
+  };
+  if (!ult) {
+    tela.innerHTML = `<div class="cartao"><h2>Seu cardápio da semana</h2><p>Monto 7 dias de café da manhã, almoço, lanche e jantar, com receitas variadas, batendo a sua meta de calorias e proteína do Perfil.</p>
+      <p class="pequeno">A IA sugere os pratos; as calorias e proteínas são calculadas pela tabela TACO do app.</p><button class="grande" id="pl-gerar">Gerar cardápio</button></div>`;
+    $('#pl-gerar').onclick = gerar; return;
+  }
+  const plano = ult.plano, dias = plano.dias || [];
+  const hojeIdx = (new Date().getDay() + 6) % 7;
+  const k = diaSel ?? Math.min(hojeIdx, dias.length - 1);
+  const d = dias[k] || { refeicoes: [] };
+  const totK = d.refeicoes.reduce((s, r) => s + (r.kcal || 0), 0), totP = d.refeicoes.reduce((s, r) => s + (r.proteina_g || 0), 0);
+  tela.innerHTML = `<div class="chips">${dias.map((x, i) => `<button data-dia="${i}" style="${i === k ? 'background:var(--primaria);color:#fff' : ''}">${esc((x.dia || '').slice(0, 3))}</button>`).join('')}</div>
+    <div class="cartao destaque"><div class="linha"><div><b>${esc(d.dia || '')}</b><div class="pequeno">Meta: ${n0(plano.metas?.kcal)} kcal · ${n0(plano.metas?.proteina_g)} g proteína</div></div>
+      <div class="fixo" style="text-align:right"><b>${n0(totK)} kcal</b><div class="pequeno">${n0(totP)} g proteína</div></div></div></div>
+    ${d.refeicoes.map((r, i) => `<div class="cartao"><div class="linha"><div><div class="pequeno">${esc(r.nome_categoria)}</div><h2 style="margin:2px 0">${esc(r.prato)}</h2></div>
+        <div class="fixo" style="text-align:right"><b>${n0(r.kcal)}</b> kcal<div class="pequeno">${n0(r.proteina_g)} g prot.</div></div></div>
+      <ul class="pequeno" style="margin:6px 0 6px 18px;padding:0">${r.itens.map(x => `<li>${esc(x.nome)} — ${n0(x.gramas)} g${x.alimento_id ? '' : ' <i>(fora da tabela, sem cálculo)</i>'}</li>`).join('')}</ul>
+      ${r.preparo ? `<p class="pequeno"><b>Preparo:</b> ${esc(r.preparo)}</p>` : ''}
+      <div class="linha"><button class="secundario" data-lancar="${i}">✓ Comi isso</button><button class="fantasma fixo" data-trocar="${i}">↻ Trocar</button></div></div>`).join('')}
+    <button class="secundario grande" id="pl-novo">Gerar novo cardápio da semana</button>
+    <p class="pequeno">Gerado em ${new Date(ult.criado_em).toLocaleDateString('pt-BR')}. Calorias e proteínas pela TACO; porções ajustadas à sua meta.</p>`;
+  tela.querySelectorAll('[data-dia]').forEach(b => b.onclick = () => telaPlano(Number(b.dataset.dia)).catch(falha));
+  $('#pl-novo').onclick = () => { if (confirm('Gerar um cardápio novo para a semana?')) gerar(); };
+  tela.querySelectorAll('[data-lancar]').forEach(b => b.onclick = async () => {
+    const r = d.refeicoes[b.dataset.lancar]; const itens = r.itens.filter(x => x.alimento_id);
+    if (!itens.length) return aviso('Nenhum ingrediente com cálculo');
+    b.disabled = true;
+    try {
+      await salvarRefeicao({ data: hojeISO(), categoria: r.categoria, origem: 'manual', itens: itens.map(x => ({ alimento_id: x.alimento_id, nome_exibido: x.alimento || x.nome, gramas: x.gramas, unidade: 'g', quantidade: x.gramas })) });
+      aviso(`${r.nome_categoria} lançado no diário de hoje`); b.textContent = '✓ Lançado';
+    } catch (e) { falha(e); b.disabled = false; }
+  });
+  tela.querySelectorAll('[data-trocar]').forEach(b => b.onclick = async () => {
+    const i = Number(b.dataset.trocar), r = d.refeicoes[i]; b.disabled = true; b.textContent = 'Trocando…';
+    try {
+      const { data, error } = await sb.functions.invoke('plano-alimentar', { body: { troca: { categoria: r.categoria, evitar: r.prato } } });
+      if (error) throw error; if (data?.erro || !data?.refeicao) { aviso(data?.erro || 'Não consegui trocar agora'); return telaPlano(k); }
+      d.refeicoes[i] = data.refeicao;
+      await q(sb.from('planos_alimentares').update({ plano }).eq('id', ult.id));
+      telaPlano(k).catch(falha);
+    } catch (e) { falha(e); telaPlano(k); }
+  });
 }
