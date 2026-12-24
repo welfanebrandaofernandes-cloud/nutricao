@@ -1,8 +1,8 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612241535';
-import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612241535';
-import { CATEGORIAS } from './ia-refeicao.js?v=202612241535';
-import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612241535';
+import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612241545';
+import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612241545';
+import { CATEGORIAS } from './ia-refeicao.js?v=202612241545';
+import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612241545';
 
 const SUPABASE_URL = 'https://sfykiuewcjhfucbscnkb.supabase.co'; // mesmo banco do Controle TG (login único)
 const SUPABASE_CHAVE_PUBLICA = 'sb_publishable_rgEqFrdGnE3TUQOTKQ-GXQ_0XhlKuTz'; // chave pública (protegida por RLS)
@@ -620,8 +620,8 @@ function criarAlimento(nomeInicial, aoEscolher, aoVoltar, opcoes = {}) {
       <div class="chips"><button id="m-rot" style="${modo === 'rotulo' ? 'background:var(--primaria);color:#fff' : ''}">Pelo rótulo</button><button id="m-rec" style="${modo === 'receita' ? 'background:var(--primaria);color:#fff' : ''}">Receita (ingredientes)</button></div>
       ${modo === 'rotulo' ? `
         ${opcoes.codigo ? `<p class="pequeno">Código de barras: <b>${esc(opcoes.codigo)}</b> — fica guardado junto com o produto.</p>` : ''}
-        <button class="secundario" id="c-foto">📷 Ler foto da tabela nutricional</button>
-        <p class="pequeno">Tire a foto de perto, sem reflexo. Os números aparecem abaixo para você conferir. Ou copie à mão usando a porção do rótulo.</p>
+        <button class="secundario" id="c-foto">📷 Ler a tabela nutricional (câmera ou galeria)</button>
+        <p class="pequeno">Ao tocar, escolha <b>Fototeca</b> (imagem salva, print da internet) ou <b>Tirar foto</b>. Os números aparecem abaixo para você conferir. Ou copie à mão usando a porção do rótulo.</p>
         <div class="linha"><div><label>Porção do rótulo</label><input id="c-porcao" type="number" inputmode="decimal" placeholder="ex.: 30"></div>
           <div class="fixo"><label>Unidade</label><select id="c-un" style="width:80px"><option value="g">g</option><option value="ml">ml</option></select></div></div>
         <div class="linha"><div><label>Calorias (kcal)</label><input id="c-kcal" type="number" inputmode="decimal"></div><div><label>Proteínas (g)</label><input id="c-prot" type="number" inputmode="decimal"></div></div>
@@ -656,7 +656,7 @@ function criarAlimento(nomeInicial, aoEscolher, aoVoltar, opcoes = {}) {
           por('c-kcal', v.kcal); por('c-prot', v.proteina_g); por('c-carb', v.carboidrato_g); por('c-gord', v.gordura_g);
           por('c-sat', v.gordura_saturada_g); por('c-fib', v.fibra_g); por('c-sod', v.sodio_mg); por('c-cal', v.calcio_mg);
           aviso('Confira os números com a embalagem e salve');
-        } catch (e) { falha(e); } finally { btn.disabled = false; btn.textContent = '📷 Ler foto da tabela nutricional'; }
+        } catch (e) { falha(e); } finally { btn.disabled = false; btn.textContent = '📷 Ler a tabela nutricional (câmera ou galeria)'; }
       };
       entrada.click();
     };
@@ -940,6 +940,8 @@ async function telaCodigo(categoria, data) {
   tela.innerHTML = `<div class="cartao"><h2>Aponte para o código de barras</h2>
     <div id="leitor" style="width:100%;border-radius:12px;overflow:hidden;background:#000;min-height:220px"></div>
     <p class="pequeno">Segure firme, com o código inteiro aparecendo e boa luz.</p>
+    <button class="secundario" id="cod-img" style="margin-top:8px">🖼️ Ler o código de uma imagem da galeria</button>
+    <div id="leitor-arquivo" class="oculto"></div>
     <label>Ou digite os números do código</label>
     <div class="linha"><input id="cod-num" inputmode="numeric" placeholder="ex.: 7891000100103"><button class="fixo" id="cod-ok">Buscar</button></div>
     <button class="fantasma" id="cod-voltar" style="margin-top:8px">Voltar</button></div>`;
@@ -947,6 +949,20 @@ async function telaCodigo(categoria, data) {
   const parar = async () => { try { if (leitor?.isScanning) await leitor.stop(); } catch {} };
   const usar = async codigo => { if (feito) return; feito = true; await parar(); processarCodigo(codigo, categoria, data).catch(e => { falha(e); telaLancar(categoria); }); };
   $('#cod-voltar').onclick = async () => { feito = true; await parar(); telaLancar(categoria); };
+  $('#cod-img').onclick = () => {
+    const entrada = $('#entrada-foto'); entrada.value = '';
+    entrada.onchange = async () => {
+      if (!entrada.files[0]) return;
+      try {
+        await carregarLeitor(); await parar();
+        const F = window.Html5QrcodeSupportedFormats;
+        const l = new window.Html5Qrcode('leitor-arquivo', { verbose: false, formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128] });
+        const txt = await l.scanFile(entrada.files[0], false);
+        usar(String(txt).replace(/\D/g, ''));
+      } catch (e) { console.log('imagem:', e); aviso('Não achei código de barras nessa imagem. Tente outra ou digite os números.'); }
+    };
+    entrada.click();
+  };
   $('#cod-ok').onclick = () => { const c = $('#cod-num').value.replace(/\D/g, ''); if (c.length < 8) return aviso('Digite o código completo'); usar(c); };
   try {
     await carregarLeitor();
