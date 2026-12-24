@@ -1,8 +1,8 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612241700';
-import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612241700';
-import { CATEGORIAS } from './ia-refeicao.js?v=202612241700';
-import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612241700';
+import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612241710';
+import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612241710';
+import { CATEGORIAS } from './ia-refeicao.js?v=202612241710';
+import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612241710';
 
 const SUPABASE_URL = 'https://sfykiuewcjhfucbscnkb.supabase.co'; // mesmo banco do Controle TG (login único)
 const SUPABASE_CHAVE_PUBLICA = 'sb_publishable_rgEqFrdGnE3TUQOTKQ-GXQ_0XhlKuTz'; // chave pública (protegida por RLS)
@@ -390,6 +390,8 @@ async function telaLancar(categoria) {
     q(sb.from('refeicoes').select('itens_refeicao(alimento_id,nome_exibido,gramas,unidade,quantidade)').eq('data', ontem).eq('categoria', categoria)),
   ]);
   const itensOntem = refsOntem.flatMap(r => r.itens_refeicao);
+  const receitas = await q(sb.from('alimentos').select('id,nome,ingredientes').eq('fonte', 'USUARIO').not('ingredientes', 'is', null).order('nome')).catch(() => []);
+  const pesoReceita = r => (r.ingredientes || []).reduce((t, i) => t + Number(i.gramas || 0), 0);
   tela.innerHTML = `<div class="cartao"><div class="linha"><select id="l-cat">${Object.entries(CATEGORIAS).map(([c, n]) => `<option value="${c}" ${c === categoria ? 'selected' : ''}>${n}</option>`).join('')}</select>
       <input type="date" id="l-data" value="${estado.dia}" class="fixo" style="width:150px"></div></div>
     <div class="cartao"><h2>O que você comeu?</h2>
@@ -398,6 +400,9 @@ async function telaLancar(categoria) {
       <p class="pequeno oculto" id="l-ouvindo">🔴 Ouvindo… fale os alimentos e toque no 🎤 de novo para terminar.</p>
       <p class="pequeno">Use g, ml, unidade, fatia, colher, concha… e o preparo (grelhado, frito, cozido, na air fryer). O app aprende as suas correções.</p></div>
     ${freq.length ? `<div class="cartao"><h2>Seus de sempre — 1 toque</h2><div class="chips">${freq.map((f, k) => `<button data-freq="${k}">${esc(f.nome)} · ${n0(f.ultima_quantidade)} ${f.ultima_unidade || 'g'}</button>`).join('')}</div></div>` : ''}
+    <div class="cartao"><h2>🥤 Vitaminas, tigelas e receitas — 1 toque</h2>
+      <div class="chips">${receitas.map((r, k) => `<button data-rec="${k}">${esc(r.nome)} · ${n0(pesoReceita(r))} g</button>`).join('')}<button id="l-nova-vit">+ Nova vitamina ou tigela</button></div>
+      <p class="pequeno">${receitas.length ? 'Um toque lança a receita inteira (1 copo). Para meia porção, use a busca e ajuste os gramas.' : 'Monte uma vez (ex.: vitamina de leite, banana, whey e chia; tigela de banana, maçã, whey e leite em pó) e depois lance com 1 toque.'}</p></div>
     <div class="cartao"><div class="chips">
       ${itensOntem.length ? `<button id="l-ontem">↻ Repetir ontem (${itensOntem.length} itens)</button>` : ''}
       <button id="l-tabela" style="background:var(--primaria);color:#fff">📋 Foto da tabela nutricional</button><button id="l-busca">🔍 Buscar alimento</button><button id="l-foto">🍽️ Foto do prato</button></div>
@@ -434,6 +439,12 @@ async function telaLancar(categoria) {
     aviso('Refeição de ontem repetida'); estado.dia = data(); ir('hoje');
   };
   $('#l-busca').onclick = () => telaConfirmacao({ categoria: cat(), data: data(), itens: [], origem: 'manual' });
+  tela.querySelectorAll('[data-rec]').forEach(b => b.onclick = async () => {
+    const r = receitas[b.dataset.rec], g = pesoReceita(r); b.disabled = true;
+    try { await salvarRefeicao({ data: data(), categoria: cat(), origem: 'repeticao', itens: [{ alimento_id: r.id, nome_exibido: r.nome, gramas: g, unidade: 'g', quantidade: g }] });
+      aviso(`✓ ${r.nome} adicionada`); b.textContent = '✓ ' + b.textContent; } catch (e) { falha(e); b.disabled = false; }
+  });
+  $('#l-nova-vit').onclick = () => { const c = cat(); criarAlimento('Vitamina', () => telaLancar(c), () => telaLancar(c), { modo: 'receita' }); };
   $('#l-tabela').onclick = () => { const c = cat(), d = data(); criarAlimento('', a => confirmarProduto(a, c, d), () => telaLancar(c)); };
   $('#l-foto').onclick = () => iniciarFoto(cat(), $('#l-texto').value.trim());
 }
@@ -668,8 +679,12 @@ function criarAlimento(nomeInicial, aoEscolher, aoVoltar, opcoes = {}) {
     tela.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { nomeInicial = $('#c-nome').value; ingr.splice(+b.dataset.rm, 1); desenhar('receita'); });
     if (modo === 'receita') $('#add-ing').onclick = () => { nomeInicial = $('#c-nome').value;
       escolherIngrediente(async a => {
-        const g = Number(String(prompt(`Quantos gramas de ${a.nome}?`, '100') ?? '').replace(',', '.'));
-        if (g > 0) ingr.push({ alimento_id: a.id, nome: a.nome, gramas: g });
+        const liquido = densidade(a.nome) !== 1 || /leite|suco|água|agua|bebida|iogurte/i.test(a.nome);
+        const med = (a.medidas_caseiras || (await alimentoCompleto(a.id).catch(() => ({})))?.medidas_caseiras || [])[0];
+        const dica = med ? ` (1 ${med.medida} = ${n0(med.gramas)} g)` : '';
+        const v = Number(String(prompt(`Quanto de ${a.nome}? Em ${liquido ? 'ml' : 'gramas'}${dica}`, liquido ? '250' : '100') ?? '').replace(',', '.'));
+        const g = liquido ? Math.round(paraGramas(v, 'ml', a.nome) * 10) / 10 : v;
+        if (g > 0) ingr.push({ alimento_id: a.id, nome: liquido ? `${a.nome} (${n0(v)} ml)` : a.nome, gramas: g });
         desenhar('receita');
       }, () => desenhar('receita'));
     };
@@ -701,7 +716,7 @@ function criarAlimento(nomeInicial, aoEscolher, aoVoltar, opcoes = {}) {
       } catch (e) { falha(e); }
     };
   };
-  desenhar();
+  desenhar(opcoes.modo || 'rotulo');
 }
 function escolherIngrediente(aoEscolher, aoVoltar) {
   tela.innerHTML = `<div class="cartao"><h2>Ingrediente</h2><input id="busca" placeholder="ex.: ovo cru, aveia, leite"><div class="lista-busca" id="res"></div>
