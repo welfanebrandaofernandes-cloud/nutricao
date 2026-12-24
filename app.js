@@ -1,8 +1,8 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612241720';
-import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612241720';
-import { CATEGORIAS } from './ia-refeicao.js?v=202612241720';
-import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612241720';
+import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612241725';
+import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612241725';
+import { CATEGORIAS } from './ia-refeicao.js?v=202612241725';
+import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612241725';
 
 const SUPABASE_URL = 'https://sfykiuewcjhfucbscnkb.supabase.co'; // mesmo banco do Controle TG (login único)
 const SUPABASE_CHAVE_PUBLICA = 'sb_publishable_rgEqFrdGnE3TUQOTKQ-GXQ_0XhlKuTz'; // chave pública (protegida por RLS)
@@ -999,8 +999,8 @@ async function telaTratamento() {
   ]);
   if (!pessoas.length) { tela.innerHTML = '<div class="cartao"><p>Sem acesso aos dados do Controle TG.</p></div>'; return; }
   const ehWelfane = /welfane/i.test(estado.usuario?.email || '');
-  if (!estado.tgPessoa) estado.tgPessoa = (pessoas.find(p => ehWelfane ? /welfane/i.test(p.nome) : !/welfane/i.test(p.nome)) || pessoas[0]).id;
-  const pessoa = pessoas.find(p => p.id === estado.tgPessoa) || pessoas[0];
+  // Cada login vê só o próprio painel: Welfane → Welfane; outra conta (Maria Eduarda) → a outra pessoa.
+  const pessoa = pessoas.find(p => ehWelfane ? /welfane/i.test(p.nome) : !/welfane/i.test(p.nome)) || pessoas[0];
   const minhas = aplicacoes.filter(a => a.pessoa_id === pessoa.id);
   const prescDa = d => prescricoes.filter(p => p.pessoa_id === pessoa.id && p.data_inicio <= d && (!p.data_fim || p.data_fim >= d)).at(-1);
   const ultima = minhas.at(-1);
@@ -1055,8 +1055,7 @@ async function telaTratamento() {
   else if (meta && tendencia != null && tendencia < -0.05) { const sem = (pesoAtualTG - meta) / -tendencia; previsao = `No ritmo atual, chega em <b>${n2(meta)} kg</b> por volta de <b>${dataBR(somaDias(hoje, Math.round(sem * 7)))}</b> (${n0(sem)} semanas).`; }
   else if (meta) previsao = 'Ainda sem tendência de queda suficiente para prever a data (precisa de pesagens em pelo menos 7 dias).';
 
-  tela.innerHTML = `<div class="chips">${pessoas.map(p => `<button data-pessoa="${p.id}" style="${p.id === pessoa.id ? `background:${p.cor || 'var(--primaria)'};color:#fff` : ''}">${esc(p.nome)}</button>`).join('')}</div>
-  <div class="cartao destaque"><h2>Próxima aplicação</h2>
+  tela.innerHTML = `<div class="cartao destaque"><h2>Próxima aplicação</h2>
     <div class="linha"><div><div class="anel-num" style="font-size:28px">${faltam <= 0 ? (faltam === 0 ? 'Hoje' : `Atrasada ${-faltam} d`) : `em ${faltam} dia${faltam > 1 ? 's' : ''}`}</div>
       <div class="pequeno">${esc(dataBR(proxima))} · ${esc(med)}${amp ? ` · frasco <b>${esc(amp.codigo)}</b> (${esc(amp.marca || '')})` : ''}</div></div></div>
     <div class="linha" style="margin-top:8px">
@@ -1082,7 +1081,6 @@ async function telaTratamento() {
     <div class="linha" style="margin-top:8px"><div><label>Meta de peso (kg)</label><input id="meta-peso" type="number" inputmode="decimal" value="${meta ?? ''}" placeholder="ex.: 70"></div><button class="fixo" id="meta-salvar" style="align-self:flex-end">Salvar</button></div>
     <p class="pequeno">${previsao || 'Informe a meta para ver a data prevista.'}</p></div>`;
 
-  tela.querySelectorAll('[data-pessoa]').forEach(b => b.onclick = () => { estado.tgPessoa = Number(b.dataset.pessoa); telaTratamento().catch(falha); });
   SINTOMAS.forEach(([k]) => $('#s-' + k).oninput = e => $('#v-' + k).textContent = e.target.value);
   $('#s-salvar').onclick = async () => {
     const dados = Object.fromEntries(SINTOMAS.map(([k]) => [k, Number($('#s-' + k).value)]));
