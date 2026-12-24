@@ -1,8 +1,8 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612201300';
-import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612201300';
-import { CATEGORIAS } from './ia-refeicao.js?v=202612201300';
-import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612201300';
+import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612241440';
+import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612241440';
+import { CATEGORIAS } from './ia-refeicao.js?v=202612241440';
+import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612241440';
 
 const SUPABASE_URL = 'https://sfykiuewcjhfucbscnkb.supabase.co'; // mesmo banco do Controle TG (login único)
 const SUPABASE_CHAVE_PUBLICA = 'sb_publishable_rgEqFrdGnE3TUQOTKQ-GXQ_0XhlKuTz'; // chave pública (protegida por RLS)
@@ -704,7 +704,7 @@ async function salvarRefeicao({ data, categoria, origem, fotoCaminho = null, ia 
 }
 
 // ---------------- TREINOS ----------------
-const TIPOS = { musculacao: 'Musculação', corrida: 'Corrida', natacao: 'Natação', caminhada: 'Caminhada', bicicleta: 'Bicicleta', outro: 'Outra atividade' };
+const TIPOS = { musculacao: 'Musculação', corrida: 'Corrida', natacao: 'Natação', caminhada: 'Caminhada', bicicleta: 'Bicicleta', escada: 'Escada', outro: 'Outra atividade' };
 async function telaTreinos() {
   $('#titulo').textContent = 'Treinos'; carregando();
   const lista = await q(sb.from('treinos').select('*').order('data', { ascending: false }).order('criado_em', { ascending: false }).limit(60));
