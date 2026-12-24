@@ -1,8 +1,8 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612241550';
-import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612241550';
-import { CATEGORIAS } from './ia-refeicao.js?v=202612241550';
-import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612241550';
+import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612241600';
+import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612241600';
+import { CATEGORIAS } from './ia-refeicao.js?v=202612241600';
+import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612241600';
 
 const SUPABASE_URL = 'https://sfykiuewcjhfucbscnkb.supabase.co'; // mesmo banco do Controle TG (login único)
 const SUPABASE_CHAVE_PUBLICA = 'sb_publishable_rgEqFrdGnE3TUQOTKQ-GXQ_0XhlKuTz'; // chave pública (protegida por RLS)
@@ -395,7 +395,7 @@ async function telaLancar(categoria) {
     ${freq.length ? `<div class="cartao"><h2>Seus de sempre — 1 toque</h2><div class="chips">${freq.map((f, k) => `<button data-freq="${k}">${esc(f.nome)} · ${n0(f.ultima_quantidade)} ${f.ultima_unidade || 'g'}</button>`).join('')}</div></div>` : ''}
     <div class="cartao"><div class="chips">
       ${itensOntem.length ? `<button id="l-ontem">↻ Repetir ontem (${itensOntem.length} itens)</button>` : ''}
-      <button id="l-tabela">📷 Tabela nutricional</button><button id="l-busca">🔍 Buscar alimento</button><button id="l-foto">📷 Foto</button></div>
+      <button id="l-tabela" style="background:var(--primaria);color:#fff">📋 Foto da tabela nutricional</button><button id="l-busca">🔍 Buscar alimento</button><button id="l-foto">🍽️ Foto do prato</button></div>
       <p class="pequeno">Dica: escreva os alimentos acima antes de tocar em Foto — a descrição ajuda a IA a acertar.</p></div>`;
   const cat = () => $('#l-cat').value, data = () => $('#l-data').value || estado.dia;
   $('#l-ok').onclick = async () => {
@@ -931,7 +931,8 @@ iniciar().catch(falha);
 function confirmarProduto(alimento, categoria, data) {
   const med = (alimento.medidas_caseiras || [])[0];
   const g = med ? Number(med.gramas) : null;
-  telaConfirmacao({ categoria, data, origem: 'manual', itens: [{ nome: alimento.nome, alimento, alimento_id: alimento.id, gramas: g, quantidade: g, unidade: 'g',
-    medidaTexto: med ? `1 ${med.medida}${med.descricao ? ` (${med.descricao})` : ''} = ${n0(g)} g` : null, confianca: 'alta', alternativas: [],
-    observacao: 'Valores da tabela nutricional — confira com a embalagem.' }] });
+  // A tabela é só a base: a quantidade consumida é o usuário quem informa; o cálculo segue a tabela.
+  telaConfirmacao({ categoria, data, origem: 'manual', itens: [{ nome: alimento.nome, alimento, alimento_id: alimento.id, gramas: null, quantidade: null, unidade: 'g',
+    medidaTexto: med ? `porção do rótulo: ${med.descricao || n0(g) + ' g'}` : null, confianca: 'alta', alternativas: [],
+    observacao: 'Informe quanto você consumiu (em g ou ml). As calorias e os nutrientes são calculados pela tabela.' }] });
 }
