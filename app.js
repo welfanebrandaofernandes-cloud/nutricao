@@ -1,8 +1,8 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612241440';
-import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612241440';
-import { CATEGORIAS } from './ia-refeicao.js?v=202612241440';
-import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612241440';
+import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612241535';
+import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612241535';
+import { CATEGORIAS } from './ia-refeicao.js?v=202612241535';
+import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612241535';
 
 const SUPABASE_URL = 'https://sfykiuewcjhfucbscnkb.supabase.co'; // mesmo banco do Controle TG (login único)
 const SUPABASE_CHAVE_PUBLICA = 'sb_publishable_rgEqFrdGnE3TUQOTKQ-GXQ_0XhlKuTz'; // chave pública (protegida por RLS)
@@ -395,7 +395,7 @@ async function telaLancar(categoria) {
     ${freq.length ? `<div class="cartao"><h2>Seus de sempre — 1 toque</h2><div class="chips">${freq.map((f, k) => `<button data-freq="${k}">${esc(f.nome)} · ${n0(f.ultima_quantidade)} ${f.ultima_unidade || 'g'}</button>`).join('')}</div></div>` : ''}
     <div class="cartao"><div class="chips">
       ${itensOntem.length ? `<button id="l-ontem">↻ Repetir ontem (${itensOntem.length} itens)</button>` : ''}
-      <button id="l-busca">🔍 Buscar alimento</button><button id="l-foto">📷 Foto</button></div>
+      <button id="l-codigo">▮▮ Código de barras</button><button id="l-busca">🔍 Buscar alimento</button><button id="l-foto">📷 Foto</button></div>
       <p class="pequeno">Dica: escreva os alimentos acima antes de tocar em Foto — a descrição ajuda a IA a acertar.</p></div>`;
   const cat = () => $('#l-cat').value, data = () => $('#l-data').value || estado.dia;
   $('#l-ok').onclick = async () => {
@@ -429,6 +429,7 @@ async function telaLancar(categoria) {
     aviso('Refeição de ontem repetida'); estado.dia = data(); ir('hoje');
   };
   $('#l-busca').onclick = () => telaConfirmacao({ categoria: cat(), data: data(), itens: [], origem: 'manual' });
+  $('#l-codigo').onclick = () => telaCodigo(cat(), data());
   $('#l-foto').onclick = () => iniciarFoto(cat(), $('#l-texto').value.trim());
 }
 
@@ -610,7 +611,7 @@ function escolherAlimento(termoInicial, aoEscolher, aoCancelar) {
 }
 
 // Criar alimento pelo rótulo ou receita pelos ingredientes. Fica salvo só para o usuário.
-function criarAlimento(nomeInicial, aoEscolher, aoVoltar) {
+function criarAlimento(nomeInicial, aoEscolher, aoVoltar, opcoes = {}) {
   const ingr = [];
   const num = id => { const v = $('#' + id).value.replace(',', '.').trim(); return v === '' ? null : Number(v); };
   const desenhar = (modo = 'rotulo') => {
@@ -618,7 +619,9 @@ function criarAlimento(nomeInicial, aoEscolher, aoVoltar) {
       <label>Nome</label><input id="c-nome" value="${esc(nomeInicial)}" placeholder="ex.: Whey Protein Growth (baunilha)">
       <div class="chips"><button id="m-rot" style="${modo === 'rotulo' ? 'background:var(--primaria);color:#fff' : ''}">Pelo rótulo</button><button id="m-rec" style="${modo === 'receita' ? 'background:var(--primaria);color:#fff' : ''}">Receita (ingredientes)</button></div>
       ${modo === 'rotulo' ? `
-        <p class="pequeno">Copie da tabela nutricional da embalagem. Use a porção que aparece no rótulo.</p>
+        ${opcoes.codigo ? `<p class="pequeno">Código de barras: <b>${esc(opcoes.codigo)}</b> — fica guardado junto com o produto.</p>` : ''}
+        <button class="secundario" id="c-foto">📷 Ler foto da tabela nutricional</button>
+        <p class="pequeno">Tire a foto de perto, sem reflexo. Os números aparecem abaixo para você conferir. Ou copie à mão usando a porção do rótulo.</p>
         <div class="linha"><div><label>Porção do rótulo</label><input id="c-porcao" type="number" inputmode="decimal" placeholder="ex.: 30"></div>
           <div class="fixo"><label>Unidade</label><select id="c-un" style="width:80px"><option value="g">g</option><option value="ml">ml</option></select></div></div>
         <div class="linha"><div><label>Calorias (kcal)</label><input id="c-kcal" type="number" inputmode="decimal"></div><div><label>Proteínas (g)</label><input id="c-prot" type="number" inputmode="decimal"></div></div>
@@ -635,6 +638,28 @@ function criarAlimento(nomeInicial, aoEscolher, aoVoltar) {
     $('#m-rot').onclick = () => { nomeInicial = $('#c-nome').value; desenhar('rotulo'); };
     $('#m-rec').onclick = () => { nomeInicial = $('#c-nome').value; desenhar('receita'); };
     $('#c-voltar').onclick = aoVoltar;
+    if (modo === 'rotulo') $('#c-foto').onclick = () => {
+      const entrada = $('#entrada-foto'); entrada.value = '';
+      entrada.onchange = async () => {
+        if (!entrada.files[0]) return;
+        const btn = $('#c-foto'); btn.disabled = true; btn.textContent = 'Lendo a tabela…';
+        try {
+          const blob = await reduzirImagem(entrada.files[0], 1600);
+          const b64 = await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(blob); });
+          const { data, error } = await sb.functions.invoke('buscar-produtos', { body: { rotulo_foto: b64 } });
+          if (error) throw error;
+          if (data?.erro) return aviso(data.erro);
+          const v = data.rotulo || {};
+          if (v.nome && !$('#c-nome').value.trim()) $('#c-nome').value = v.nome;
+          const por = (id, x) => { if (x != null) $('#' + id).value = String(x); };
+          por('c-porcao', v.porcao); if (v.unidade) $('#c-un').value = v.unidade;
+          por('c-kcal', v.kcal); por('c-prot', v.proteina_g); por('c-carb', v.carboidrato_g); por('c-gord', v.gordura_g);
+          por('c-sat', v.gordura_saturada_g); por('c-fib', v.fibra_g); por('c-sod', v.sodio_mg); por('c-cal', v.calcio_mg);
+          aviso('Confira os números com a embalagem e salve');
+        } catch (e) { falha(e); } finally { btn.disabled = false; btn.textContent = '📷 Ler foto da tabela nutricional'; }
+      };
+      entrada.click();
+    };
     tela.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { nomeInicial = $('#c-nome').value; ingr.splice(+b.dataset.rm, 1); desenhar('receita'); });
     if (modo === 'receita') $('#add-ing').onclick = () => { nomeInicial = $('#c-nome').value;
       escolherIngrediente(async a => {
@@ -659,8 +684,9 @@ function criarAlimento(nomeInicial, aoEscolher, aoVoltar) {
             gordura_g: por100(num('c-gord')), gordura_saturada_g: por100(num('c-sat')), fibra_g: por100(num('c-fib')),
             sodio_mg: por100(num('c-sod')), calcio_mg: por100(num('c-cal')) });
           const r = await q(sb.from('alimentos').insert({ fonte: 'USUARIO', fonte_id: crypto.randomUUID(), nome, categoria: 'Meus alimentos', preparo: un === 'ml' ? 'líquido' : null,
-            nutrientes, referencia: `Rótulo informado por você (porção de ${porcao} ${un})`, usuario_id: estado.usuario.id }).select('id').single());
+            nutrientes, referencia: `Rótulo informado por você (porção de ${porcao} ${un})`, usuario_id: estado.usuario.id, codigo_barras: opcoes.codigo || null }).select('id').single());
           id = r.id;
+          await sb.from('medidas_caseiras').insert({ alimento_id: id, medida: 'porção do rótulo', gramas: gramasPorcao, descricao: `${porcao} ${un}`, fonte: 'Rótulo (seu)' });
         } else {
           if (!ingr.length) return aviso('Adicione os ingredientes');
           id = await q(sb.rpc('criar_receita', { p_nome: nome, p_ingredientes: ingr.map(({ alimento_id, gramas }) => ({ alimento_id, gramas })), p_peso_final: num('c-final') }));
@@ -898,3 +924,56 @@ async function telaPerfil() {
 }
 
 iniciar().catch(falha);
+
+
+// ---------------- CÓDIGO DE BARRAS ----------------
+// Lê o código com a câmera (biblioteca html5-qrcode). Procura primeiro nos produtos já usados; depois no Open Food Facts.
+// Se não achar, abre o cadastro pelo rótulo (com leitura da foto da tabela) e guarda o código para a próxima vez.
+function carregarLeitor() {
+  if (window.Html5Qrcode) return Promise.resolve();
+  return new Promise((ok, erro) => { const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js'; s.onload = ok; s.onerror = () => erro(new Error('Não consegui abrir o leitor de código'));
+    document.head.appendChild(s); });
+}
+async function telaCodigo(categoria, data) {
+  $('#titulo').textContent = 'Código de barras'; $('#topo-extra').innerHTML = '';
+  tela.innerHTML = `<div class="cartao"><h2>Aponte para o código de barras</h2>
+    <div id="leitor" style="width:100%;border-radius:12px;overflow:hidden;background:#000;min-height:220px"></div>
+    <p class="pequeno">Segure firme, com o código inteiro aparecendo e boa luz.</p>
+    <label>Ou digite os números do código</label>
+    <div class="linha"><input id="cod-num" inputmode="numeric" placeholder="ex.: 7891000100103"><button class="fixo" id="cod-ok">Buscar</button></div>
+    <button class="fantasma" id="cod-voltar" style="margin-top:8px">Voltar</button></div>`;
+  let leitor = null, feito = false;
+  const parar = async () => { try { if (leitor?.isScanning) await leitor.stop(); } catch {} };
+  const usar = async codigo => { if (feito) return; feito = true; await parar(); processarCodigo(codigo, categoria, data).catch(e => { falha(e); telaLancar(categoria); }); };
+  $('#cod-voltar').onclick = async () => { feito = true; await parar(); telaLancar(categoria); };
+  $('#cod-ok').onclick = () => { const c = $('#cod-num').value.replace(/\D/g, ''); if (c.length < 8) return aviso('Digite o código completo'); usar(c); };
+  try {
+    await carregarLeitor();
+    if (feito) return;
+    const F = window.Html5QrcodeSupportedFormats;
+    leitor = new window.Html5Qrcode('leitor', { verbose: false, useBarCodeDetectorIfSupported: true,
+      formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128] });
+    await leitor.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 260, height: 120 } }, txt => usar(txt.replace(/\D/g, '')), () => {});
+  } catch (e) { console.log('leitor:', e); aviso('Câmera indisponível: digite os números do código'); }
+}
+async function processarCodigo(codigo, categoria, data) {
+  carregando('Procurando o produto…');
+  let r = await q(sb.from('alimentos').select('id').or(`and(fonte.eq.OFF,fonte_id.eq.${codigo}),codigo_barras.eq.${codigo}`).limit(1));
+  if (!r.length) {
+    const { data: resp, error } = await sb.functions.invoke('buscar-produtos', { body: { codigo } });
+    if (error) throw error;
+    if (resp?.erro && !resp?.naoEncontrado) aviso(resp.erro);
+    r = resp?.itens || [];
+  }
+  const seguir = alimento => {
+    const med = (alimento.medidas_caseiras || [])[0];
+    const g = med ? Number(med.gramas) : null;
+    telaConfirmacao({ categoria, data, origem: 'manual', itens: [{ nome: alimento.nome, alimento, alimento_id: alimento.id, gramas: g, quantidade: g, unidade: 'g',
+      medidaTexto: med ? `1 ${med.medida}${med.descricao ? ` (${med.descricao})` : ''} = ${n0(g)} g` : null, confianca: 'alta', alternativas: [],
+      observacao: alimento.fonte === 'OFF' ? 'Valores do rótulo (Open Food Facts) — confira com a embalagem.' : 'Produto que você cadastrou.' }] });
+  };
+  if (r.length) { estado.cacheAlimentos.delete(r[0].id); return seguir(await alimentoCompleto(r[0].id)); }
+  aviso('Produto não encontrado. Tire a foto da tabela para cadastrar.');
+  criarAlimento('', a => seguir(a), () => telaLancar(categoria), { codigo });
+}
