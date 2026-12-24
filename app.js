@@ -1,8 +1,8 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612241600';
-import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612241600';
-import { CATEGORIAS } from './ia-refeicao.js?v=202612241600';
-import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612241600';
+import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612241640';
+import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612241640';
+import { CATEGORIAS } from './ia-refeicao.js?v=202612241640';
+import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612241640';
 
 const SUPABASE_URL = 'https://sfykiuewcjhfucbscnkb.supabase.co'; // mesmo banco do Controle TG (login único)
 const SUPABASE_CHAVE_PUBLICA = 'sb_publishable_rgEqFrdGnE3TUQOTKQ-GXQ_0XhlKuTz'; // chave pública (protegida por RLS)
@@ -102,7 +102,11 @@ function ajustarQuadroTG() {
 function esconderTG() { quadroTG?.classList.add('oculto'); document.body.classList.remove('modo-tg'); }
 async function telaTG() {
   $('#titulo').textContent = 'Controle TG';
-  $('#topo-extra').innerHTML = `<a class="link-externo" href="${ENDERECO_TG}" target="_blank" rel="noopener">Abrir em tela cheia ↗</a>`;
+  const modo = estado.tgModo || 'painel';
+  $('#topo-extra').innerHTML = `<div class="chips" style="margin:0"><button id="tg-painel" style="${modo === 'painel' ? 'background:var(--primaria);color:#fff' : ''}">Painel</button><button id="tg-controle" style="${modo === 'controle' ? 'background:var(--primaria);color:#fff' : ''}">Registros</button></div>`;
+  $('#tg-painel').onclick = () => { estado.tgModo = 'painel'; telaTG(); };
+  $('#tg-controle').onclick = () => { estado.tgModo = 'controle'; telaTG(); };
+  if (modo === 'painel') { esconderTG(); return telaTratamento().catch(falha); }
   tela.innerHTML = '';
   document.body.classList.add('modo-tg');
   if (!quadroTG) {
@@ -220,6 +224,7 @@ async function telaHoje() {
       <div class="valor-mini">${n0(v)}${m ? ` / ${m} g` : ' g'}</div></div></div><div class="barra"><i style="width:${m ? Math.min(100, (v || 0) / m * 100) : 0}%;background:${cor}"></i></div></div>`;
   const ehHoje = estado.dia === hojeISO();
   const g = d.resumoGarmin;
+  const metaAgua = p.meta_agua_ml || (peso ? Math.round(peso * 35 / 100) * 100 : 2200); // 35 ml por kg
 
   let html = `<div class="sub-topo">${ehHoje ? 'Vamos fazer um ótimo dia!' : ''}</div>
   <div class="data-linha"><div><div class="data-grande">${ehHoje ? 'Hoje' : esc(dataBR(estado.dia))}, ${new Date(estado.dia + 'T12:00:00').toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' })}</div>
@@ -240,7 +245,7 @@ async function telaHoje() {
         </div></div></div>
     <div class="macros">
       ${macro('Carboidratos', t.carboidrato_g, p.meta_carboidrato_g, '#65a30d', '🌾')}
-      ${macro('Proteínas', t.proteina_g, p.meta_proteina_g, '#16a34a', '🥩')}
+      ${macro('Proteínas', t.proteina_g, p.meta_proteina_g || (peso ? Math.round(peso * 1.6) : null), '#16a34a', '🥩')}
       ${macro('Gorduras', t.gordura_g, p.meta_gordura_g, '#0d9488', '💧')}
       ${macro('Fibras', t.fibra_g, p.meta_fibra_g, '#84cc16', '🥦')}
     </div></div>
@@ -262,8 +267,8 @@ async function telaHoje() {
         <div class="pequeno fixo" style="text-align:right">profundo ${Math.round((sn.deepSleepSeconds || 0) / 60)} min<br>REM ${Math.round((sn.remSleepSeconds || 0) / 60)} min<br>acordado ${Math.round((sn.awakeSleepSeconds || 0) / 60)} min</div></div>
         <div class="barra grossa"><i style="width:${Math.min(100, sn.sleepTimeSeconds / alvo * 100)}%"></i></div><div class="pequeno">Meta: 7–9 h · Garmin</div></div>`; })()}
     <div class="cartao mini"><div class="mini-topo"><span class="ic-verde">💧</span>Água</div>
-      <div class="mini-num">${(d.aguaMl / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 2 })} <small>L de 2,2</small></div>
-      <div class="barra"><i style="width:${Math.min(100, d.aguaMl / 2200 * 100)}%;background:#22d3ee"></i></div><div class="pequeno">${Math.round(d.aguaMl / 1100 * 10) / 10} de 2 garrafas · widget</div></div>
+      <div class="mini-num">${(d.aguaMl / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 2 })} <small>L de ${(metaAgua / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}</small></div>
+      <div class="barra"><i style="width:${Math.min(100, d.aguaMl / metaAgua * 100)}%;background:#22d3ee"></i></div><div class="pequeno">${Math.round(d.aguaMl / 1100 * 10) / 10} de 2 garrafas · widget</div></div>
     <div class="cartao mini"><div class="mini-topo"><span class="ic-verde">${ICONES.passos}</span>Passos</div>
       <div class="mini-num">${g?.passos != null ? n0(g.passos) : '—'}</div><div class="pequeno">${g ? 'Garmin' : 'Sincronize o Garmin'}</div></div>
     <div class="cartao mini"><div class="mini-topo"><span class="ic-verde">${ICONES.coracao}</span>Coração</div>
@@ -884,7 +889,8 @@ async function telaPerfil() {
     <div class="cartao"><h2>Metas diárias</h2>
     <div class="linha">${campo('meta_kcal', 'Calorias (kcal)')}${campo('meta_proteina_g', 'Proteínas (g)')}</div>
     <div class="linha">${campo('meta_carboidrato_g', 'Carboidratos (g)')}${campo('meta_gordura_g', 'Gorduras (g)')}</div>
-    ${campo('meta_fibra_g', 'Fibras (g)')}
+    <div class="linha">${campo('meta_fibra_g', 'Fibras (g)')}${campo('meta_agua_ml', 'Água (ml)')}</div>
+    <p class="pequeno">Em branco, o painel usa proteína 1,6 g e água 35 ml por kg do seu peso atual.</p>
     <button class="secundario grande" id="sugerir" style="margin-top:10px">Sugerir metas pelos meus dados</button></div>
     <div class="cartao"><h2>Cálculos</h2><table>
       <tr><td>IMC</td><td class="n">${peso && p.altura_cm ? `${n1(imc(peso, p.altura_cm))} (${classificarImc(imc(peso, p.altura_cm))})` : '—'}</td></tr>
@@ -900,7 +906,8 @@ async function telaPerfil() {
     const kcal = f.objetivo === 'emagrecimento' ? Math.max(Math.round(gg.total - 500), calcularTmb({ ...p, ...f }, pe).kcal) : f.objetivo === 'hipertrofia' ? Math.round(gg.total + 300) : Math.round(gg.total);
     const prot = Math.round(pe * (f.objetivo === 'manutencao' ? 1.6 : 2.0)), gord = Math.round(pe * 0.8);
     const carb = Math.max(0, Math.round((kcal - prot * 4 - gord * 9) / 4)), fibra = Math.round(kcal / 1000 * 14);
-    Object.entries({ meta_kcal: kcal, meta_proteina_g: prot, meta_gordura_g: gord, meta_carboidrato_g: carb, meta_fibra_g: fibra }).forEach(([k, v]) => $('#' + k).value = v);
+    const agua = Math.round(pe * 35 / 100) * 100;
+    Object.entries({ meta_kcal: kcal, meta_proteina_g: prot, meta_gordura_g: gord, meta_carboidrato_g: carb, meta_fibra_g: fibra, meta_agua_ml: agua }).forEach(([k, v]) => $('#' + k).value = v);
     aviso('Sugestão preenchida (base: dia sem treino). Confira e salve.');
   };
   function coletar() {
@@ -909,7 +916,7 @@ async function telaPerfil() {
     return { nome: v('nome') || null, data_nascimento: v('data_nascimento') || null, sexo: v('sexo') || null, altura_cm: nOuNull('altura_cm'), gordura_pct: nOuNull('gordura_pct'),
       peso_inicial_kg: nOuNull('peso_inicial_kg'), peso_desejado_kg: nOuNull('peso_desejado_kg'), objetivo: v('objetivo') || null, treinos_por_semana: nOuNull('treinos_por_semana'),
       metodo_gasto: v('metodo_gasto'), estilo_vida: v('estilo_vida'), meta_kcal: nOuNull('meta_kcal'), meta_proteina_g: nOuNull('meta_proteina_g'),
-      meta_carboidrato_g: nOuNull('meta_carboidrato_g'), meta_gordura_g: nOuNull('meta_gordura_g'), meta_fibra_g: nOuNull('meta_fibra_g') };
+      meta_carboidrato_g: nOuNull('meta_carboidrato_g'), meta_gordura_g: nOuNull('meta_gordura_g'), meta_fibra_g: nOuNull('meta_fibra_g'), meta_agua_ml: nOuNull('meta_agua_ml') };
   }
   $('#salvar').onclick = async () => {
     try {
@@ -935,4 +942,141 @@ function confirmarProduto(alimento, categoria, data) {
   telaConfirmacao({ categoria, data, origem: 'manual', itens: [{ nome: alimento.nome, alimento, alimento_id: alimento.id, gramas: null, quantidade: null, unidade: 'g',
     medidaTexto: med ? `porção do rótulo: ${med.descricao || n0(g) + ' g'}` : null, confianca: 'alta', alternativas: [],
     observacao: 'Informe quanto você consumiu (em g ou ml). As calorias e os nutrientes são calculados pela tabela.' }] });
+}
+
+
+// ---------------- PAINEL DO TRATAMENTO (dados do Controle TG) ----------------
+// Próxima dose em unidades da seringa, rodízio do local, nível estimado do remédio, sintomas × dose e previsão da meta de peso.
+const n2 = v => v == null ? '—' : Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+const LOCAIS_APLICACAO = ['Abdômen – lado direito', 'Abdômen – lado esquerdo', 'Coxa – direita', 'Coxa – esquerda', 'Braço – direito', 'Braço – esquerdo'];
+const MEIA_VIDA_DIAS = { Tirzepatida: 5, Retatrutida: 6 }; // meias-vidas publicadas (~5 e ~6 dias)
+const SINTOMAS = [['nauseas', 'Náusea', '#dc2626'], ['apetite', 'Apetite', '#16a34a'], ['saciedade', 'Saciedade', '#2563eb'], ['constipacao', 'Intestino preso', '#a16207'], ['disposicao', 'Disposição', '#7c3aed']];
+const medDaPrescricao = pr => /retatrutid/i.test(pr?.observacoes || '') ? 'Retatrutida' : 'Tirzepatida';
+const difDias = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5);
+
+function graficoLinhas(series, { dias, hojeX, marcas = [], altura = 150, yMax, rotuloY = '' }) {
+  // series: [{cor, pontos:[[x,y]], tracejado}] ; x em dias (0..dias)
+  const W = 320, H = altura, E = 28, B = 18, T = 8;
+  const max = yMax || Math.max(1, ...series.flatMap(s => s.pontos.map(p => p[1])));
+  const X = x => E + x / dias * (W - E - 6), Y = y => T + (1 - y / max) * (H - T - B);
+  const linhas = series.map(s => s.pontos.length ? `<polyline fill="none" stroke="${s.cor}" stroke-width="2" ${s.tracejado ? 'stroke-dasharray="4 3"' : ''} points="${s.pontos.map(p => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(' ')}"/>` : '').join('');
+  const m = marcas.map(k => `<line x1="${X(k.x)}" x2="${X(k.x)}" y1="${T}" y2="${H - B}" stroke="${k.cor || '#94a3b8'}" stroke-width="1" stroke-dasharray="2 2"/><text x="${X(k.x) + 2}" y="${T + 9}" font-size="8" fill="#475569">${esc(k.txt || '')}</text>`).join('');
+  const hoje = hojeX != null ? `<line x1="${X(hojeX)}" x2="${X(hojeX)}" y1="${T}" y2="${H - B}" stroke="#0f172a" stroke-width="1.2"/><text x="${X(hojeX) - 12}" y="${H - 5}" font-size="9" fill="#0f172a">hoje</text>` : '';
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="gráfico"><text x="2" y="${T + 8}" font-size="8" fill="#64748b">${n0(max)}</text><text x="2" y="${H - B}" font-size="8" fill="#64748b">0</text>
+    <line x1="${E}" x2="${W - 6}" y1="${H - B}" y2="${H - B}" stroke="#cbd5e1"/>${m}${hoje}${linhas}${rotuloY ? `<text x="${E}" y="${H - 4}" font-size="8" fill="#64748b">${esc(rotuloY)}</text>` : ''}</svg>`;
+}
+
+async function telaTratamento() {
+  document.body.classList.remove('modo-tg');
+  carregando();
+  const hoje = hojeISO();
+  const [pessoas, prescricoes, aplicacoes, ampolas, diario, pesagens] = await Promise.all([
+    q(sb.from('tg_pessoas').select('*').order('id')),
+    q(sb.from('tg_prescricoes').select('*').order('data_inicio')),
+    q(sb.from('tg_aplicacoes').select('*').eq('status', 'realizada').order('data')),
+    q(sb.from('tg_vw_ampolas').select('*')),
+    q(sb.from('tg_diario').select('*').gte('data', somaDias(hoje, -60)).order('data')),
+    q(sb.from('tg_pesagens').select('*').order('data')),
+  ]);
+  if (!pessoas.length) { tela.innerHTML = '<div class="cartao"><p>Sem acesso aos dados do Controle TG.</p></div>'; return; }
+  const ehWelfane = /welfane/i.test(estado.usuario?.email || '');
+  if (!estado.tgPessoa) estado.tgPessoa = (pessoas.find(p => ehWelfane ? /welfane/i.test(p.nome) : !/welfane/i.test(p.nome)) || pessoas[0]).id;
+  const pessoa = pessoas.find(p => p.id === estado.tgPessoa) || pessoas[0];
+  const minhas = aplicacoes.filter(a => a.pessoa_id === pessoa.id);
+  const prescDa = d => prescricoes.filter(p => p.pessoa_id === pessoa.id && p.data_inicio <= d && (!p.data_fim || p.data_fim >= d)).at(-1);
+  const ultima = minhas.at(-1);
+  const intervalo = prescDa(ultima?.data || hoje)?.intervalo_dias || 7;
+  let proxima = ultima ? somaDias(ultima.data, intervalo) : hoje;
+  const futuras = prescricoes.filter(p => p.pessoa_id === pessoa.id && p.data_inicio > proxima);
+  const presc = prescDa(proxima) || futuras[0] || prescricoes.filter(p => p.pessoa_id === pessoa.id).at(-1);
+  if (presc && presc.data_inicio > proxima) proxima = presc.data_inicio;
+  const med = medDaPrescricao(presc);
+  const dose = presc ? Number(presc.dose_mg) : null;
+  const amp = ampolas.filter(a => !a.descartada && a.medicamento === med && Number(a.disponivel_mg) >= (dose || 0))
+    .sort((a, b) => (b.data_abertura ? 1 : 0) - (a.data_abertura ? 1 : 0) || a.id - b.id)[0];
+  const unidades = amp?.concentracao_mg_ml && dose ? dose / Number(amp.concentracao_mg_ml) * 100 : null;
+  const ultimoLocal = [...minhas].reverse().find(a => a.local_aplicacao)?.local_aplicacao;
+  const proxLocal = LOCAIS_APLICACAO[(LOCAIS_APLICACAO.indexOf(ultimoLocal) + 1) % LOCAIS_APLICACAO.length];
+  const faltam = difDias(hoje, proxima);
+
+  // Nível estimado: modelo de 1 compartimento com absorção (aproximação teórica, não é exame).
+  const INI = -35, FIM = 14, dias = FIM - INI;
+  const doses = minhas.map(a => ({ x: difDias(hoje, a.data), mg: Number(a.dose_aplicada_mg) || 0, med: ampolas.find(m => m.id === a.ampola_id)?.medicamento || 'Tirzepatida', futura: false }));
+  for (let d = proxima, n = 0; difDias(hoje, d) <= FIM && n < 4 && presc; d = somaDias(d, presc.intervalo_dias || 7), n++)
+    doses.push({ x: difDias(hoje, d), mg: Number(prescDa(d)?.dose_mg || dose), med: medDaPrescricao(prescDa(d) || presc), futura: true });
+  const nivel = (t, filtro) => doses.filter(filtro).reduce((s, d) => { const dt = t - d.x; if (dt < 0) return s;
+    const ke = Math.LN2 / (MEIA_VIDA_DIAS[d.med] || 5), ka = 1.5; return s + d.mg * ka / (ka - ke) * (Math.exp(-ke * dt) - Math.exp(-ka * dt)); }, 0);
+  const meds = [...new Set(doses.map(d => d.med))];
+  const cores = { Tirzepatida: '#db2777', Retatrutida: '#2563eb' };
+  const series = meds.flatMap(m => [
+    { cor: cores[m] || '#64748b', pontos: Array.from({ length: (0 - INI) * 2 + 1 }, (_, i) => { const t = INI + i / 2; return [t - INI, nivel(t, d => d.med === m && !d.futura)]; }) },
+    { cor: cores[m] || '#64748b', tracejado: true, pontos: Array.from({ length: FIM * 2 + 1 }, (_, i) => { const t = i / 2; return [t - INI, nivel(t, d => d.med === m)]; }) }]);
+  const nivelHoje = nivel(0, () => true);
+
+  // Sintomas × dose (diário do TG, escala 0 a 5)
+  const meuDiario = diario.filter(d => d.pessoa_id === pessoa.id);
+  const D0 = -60;
+  const sintSeries = SINTOMAS.map(([k, , cor]) => ({ cor, pontos: meuDiario.filter(d => d[k] != null).map(d => [difDias(hoje, d.data) - D0, d[k]]) }));
+  const marcasDose = minhas.filter(a => difDias(hoje, a.data) >= D0).map(a => ({ x: difDias(hoje, a.data) - D0, txt: `${n2(a.dose_aplicada_mg)}mg` }));
+
+  // Previsão da meta: tendência dos últimos 60 dias de pesagem
+  const meusPesos = pesagens.filter(p => p.pessoa_id === pessoa.id);
+  const recentes = meusPesos.filter(p => difDias(p.data, hoje) <= 60);
+  let tendencia = null;
+  if (recentes.length >= 2 && difDias(recentes[0].data, recentes.at(-1).data) >= 7) {
+    const xs = recentes.map(p => difDias(recentes[0].data, p.data)), ys = recentes.map(p => Number(p.peso_kg));
+    const mx = xs.reduce((a, b) => a + b) / xs.length, my = ys.reduce((a, b) => a + b) / ys.length;
+    const b = xs.reduce((s, x, i) => s + (x - mx) * (ys[i] - my), 0) / xs.reduce((s, x) => s + (x - mx) ** 2, 0);
+    tendencia = b * 7; // kg por semana
+  }
+  const pesoAtualTG = meusPesos.at(-1) ? Number(meusPesos.at(-1).peso_kg) : Number(pessoa.peso_inicial_kg);
+  const meta = pessoa.meta_peso_kg ? Number(pessoa.meta_peso_kg) : null;
+  let previsao = '';
+  if (meta && pesoAtualTG <= meta) previsao = '<b>Meta atingida! 🎉</b>';
+  else if (meta && tendencia != null && tendencia < -0.05) { const sem = (pesoAtualTG - meta) / -tendencia; previsao = `No ritmo atual, chega em <b>${n2(meta)} kg</b> por volta de <b>${dataBR(somaDias(hoje, Math.round(sem * 7)))}</b> (${n0(sem)} semanas).`; }
+  else if (meta) previsao = 'Ainda sem tendência de queda suficiente para prever a data (precisa de pesagens em pelo menos 7 dias).';
+
+  tela.innerHTML = `<div class="chips">${pessoas.map(p => `<button data-pessoa="${p.id}" style="${p.id === pessoa.id ? `background:${p.cor || 'var(--primaria)'};color:#fff` : ''}">${esc(p.nome)}</button>`).join('')}</div>
+  <div class="cartao destaque"><h2>Próxima aplicação</h2>
+    <div class="linha"><div><div class="anel-num" style="font-size:28px">${faltam <= 0 ? (faltam === 0 ? 'Hoje' : `Atrasada ${-faltam} d`) : `em ${faltam} dia${faltam > 1 ? 's' : ''}`}</div>
+      <div class="pequeno">${esc(dataBR(proxima))} · ${esc(med)}${amp ? ` · frasco <b>${esc(amp.codigo)}</b> (${esc(amp.marca || '')})` : ''}</div></div></div>
+    <div class="linha" style="margin-top:8px">
+      <div class="macro"><div class="rotulo">Dose</div><div class="valor-mini">${dose != null ? `${n2(dose)} mg` : '—'}</div></div>
+      <div class="macro"><div class="rotulo">Na seringa U-100</div><div class="valor-mini">${unidades != null ? `${(Math.round(unidades * 2) / 2).toLocaleString('pt-BR')} unid.` : 'sem concentração'}</div>
+        <div class="pequeno">${unidades != null ? `${(dose / Number(amp.concentracao_mg_ml)).toLocaleString('pt-BR', { maximumFractionDigits: 3 })} ml` : 'cadastre a concentração do frasco'}</div></div>
+      <div class="macro"><div class="rotulo">Local sugerido</div><div class="valor-mini" style="font-size:14px">${esc(proxLocal)}</div><div class="pequeno">último: ${esc(ultimoLocal || '—')}</div></div>
+    </div>
+    ${amp ? `<div class="pequeno">Frasco ${esc(amp.codigo)}: restam ${n2(amp.disponivel_mg)} mg ≈ ${Math.floor(Number(amp.disponivel_mg) / (dose || 1))} doses.</div>` : '<div class="aviso">Nenhum frasco com saldo para esse remédio.</div>'}
+  </div>
+  <div class="cartao"><h2>Nível estimado do remédio</h2>
+    ${graficoLinhas(series, { dias, hojeX: -INI, rotuloY: 'mg estimados no corpo' })}
+    <div class="pequeno">${meds.map(m => `<span style="color:${cores[m]}">● ${m}</span>`).join(' ')} · linha cheia = passado, tracejada = próximas doses. Hoje ≈ <b>${n2(nivelHoje)} mg</b>.</div>
+    <div class="pequeno">Estimativa teórica pela meia-vida publicada (tirzepatida ~5 dias, retatrutida ~6 dias). Não é exame.</div></div>
+  <div class="cartao"><h2>Sintomas × dose (60 dias)</h2>
+    ${meuDiario.length ? graficoLinhas(sintSeries, { dias: -D0, hojeX: -D0, marcas: marcasDose, yMax: 5 }) + `<div class="pequeno">${SINTOMAS.map(([, n, c]) => `<span style="color:${c}">● ${n}</span>`).join(' ')} · linhas pontilhadas = aplicações</div>` : '<p class="pequeno">Ainda sem registros de sintomas. Registre abaixo como está hoje.</p>'}
+    <h2 style="margin-top:12px">Como está hoje? <span class="pequeno">(0 = nada · 5 = muito)</span></h2>
+    ${SINTOMAS.map(([k, n]) => `<div class="linha" style="align-items:center"><div>${n}</div><div class="fixo"><input type="range" min="0" max="5" step="1" value="${meuDiario.find(d => d.data === hoje)?.[k] ?? 0}" id="s-${k}" style="width:150px"></div><div class="fixo" style="width:18px" id="v-${k}">${meuDiario.find(d => d.data === hoje)?.[k] ?? 0}</div></div>`).join('')}
+    <button class="grande" id="s-salvar" style="margin-top:8px">Salvar sintomas de hoje</button></div>
+  <div class="cartao"><h2>Previsão da meta de peso</h2>
+    <div class="linha"><div class="macro"><div class="rotulo">Peso atual</div><div class="valor-mini">${n2(pesoAtualTG)} kg</div></div>
+      <div class="macro"><div class="rotulo">Ritmo (60 dias)</div><div class="valor-mini">${tendencia != null ? `${tendencia > 0 ? '+' : ''}${tendencia.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} kg/sem` : '—'}</div></div></div>
+    <div class="linha" style="margin-top:8px"><div><label>Meta de peso (kg)</label><input id="meta-peso" type="number" inputmode="decimal" value="${meta ?? ''}" placeholder="ex.: 70"></div><button class="fixo" id="meta-salvar" style="align-self:flex-end">Salvar</button></div>
+    <p class="pequeno">${previsao || 'Informe a meta para ver a data prevista.'}</p></div>`;
+
+  tela.querySelectorAll('[data-pessoa]').forEach(b => b.onclick = () => { estado.tgPessoa = Number(b.dataset.pessoa); telaTratamento().catch(falha); });
+  SINTOMAS.forEach(([k]) => $('#s-' + k).oninput = e => $('#v-' + k).textContent = e.target.value);
+  $('#s-salvar').onclick = async () => {
+    const dados = Object.fromEntries(SINTOMAS.map(([k]) => [k, Number($('#s-' + k).value)]));
+    try {
+      const existente = meuDiario.find(d => d.data === hoje);
+      if (existente) await q(sb.from('tg_diario').update(dados).eq('id', existente.id));
+      else await q(sb.from('tg_diario').insert({ pessoa_id: pessoa.id, data: hoje, ...dados, criado_por: estado.usuario?.email || null }));
+      aviso('Sintomas salvos'); telaTratamento().catch(falha);
+    } catch (e) { falha(e); }
+  };
+  $('#meta-salvar').onclick = async () => {
+    const v = Number(String($('#meta-peso').value).replace(',', '.'));
+    if (!(v > 30 && v < 300)) return aviso('Meta inválida');
+    try { await q(sb.from('tg_pessoas').update({ meta_peso_kg: v }).eq('id', pessoa.id)); aviso('Meta salva'); telaTratamento().catch(falha); } catch (e) { falha(e); }
+  };
 }
