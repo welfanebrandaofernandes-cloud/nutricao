@@ -1,8 +1,8 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612241545';
-import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612241545';
-import { CATEGORIAS } from './ia-refeicao.js?v=202612241545';
-import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612241545';
+import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612241550';
+import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612241550';
+import { CATEGORIAS } from './ia-refeicao.js?v=202612241550';
+import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612241550';
 
 const SUPABASE_URL = 'https://sfykiuewcjhfucbscnkb.supabase.co'; // mesmo banco do Controle TG (login único)
 const SUPABASE_CHAVE_PUBLICA = 'sb_publishable_rgEqFrdGnE3TUQOTKQ-GXQ_0XhlKuTz'; // chave pública (protegida por RLS)
@@ -395,7 +395,7 @@ async function telaLancar(categoria) {
     ${freq.length ? `<div class="cartao"><h2>Seus de sempre — 1 toque</h2><div class="chips">${freq.map((f, k) => `<button data-freq="${k}">${esc(f.nome)} · ${n0(f.ultima_quantidade)} ${f.ultima_unidade || 'g'}</button>`).join('')}</div></div>` : ''}
     <div class="cartao"><div class="chips">
       ${itensOntem.length ? `<button id="l-ontem">↻ Repetir ontem (${itensOntem.length} itens)</button>` : ''}
-      <button id="l-codigo">▮▮ Código de barras</button><button id="l-busca">🔍 Buscar alimento</button><button id="l-foto">📷 Foto</button></div>
+      <button id="l-tabela">📷 Tabela nutricional</button><button id="l-busca">🔍 Buscar alimento</button><button id="l-foto">📷 Foto</button></div>
       <p class="pequeno">Dica: escreva os alimentos acima antes de tocar em Foto — a descrição ajuda a IA a acertar.</p></div>`;
   const cat = () => $('#l-cat').value, data = () => $('#l-data').value || estado.dia;
   $('#l-ok').onclick = async () => {
@@ -429,7 +429,7 @@ async function telaLancar(categoria) {
     aviso('Refeição de ontem repetida'); estado.dia = data(); ir('hoje');
   };
   $('#l-busca').onclick = () => telaConfirmacao({ categoria: cat(), data: data(), itens: [], origem: 'manual' });
-  $('#l-codigo').onclick = () => telaCodigo(cat(), data());
+  $('#l-tabela').onclick = () => { const c = cat(), d = data(); criarAlimento('', a => confirmarProduto(a, c, d), () => telaLancar(c)); };
   $('#l-foto').onclick = () => iniciarFoto(cat(), $('#l-texto').value.trim());
 }
 
@@ -926,70 +926,12 @@ async function telaPerfil() {
 iniciar().catch(falha);
 
 
-// ---------------- CÓDIGO DE BARRAS ----------------
-// Lê o código com a câmera (biblioteca html5-qrcode). Procura primeiro nos produtos já usados; depois no Open Food Facts.
-// Se não achar, abre o cadastro pelo rótulo (com leitura da foto da tabela) e guarda o código para a próxima vez.
-function carregarLeitor() {
-  if (window.Html5Qrcode) return Promise.resolve();
-  return new Promise((ok, erro) => { const s = document.createElement('script');
-    s.src = 'https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js'; s.onload = ok; s.onerror = () => erro(new Error('Não consegui abrir o leitor de código'));
-    document.head.appendChild(s); });
-}
-async function telaCodigo(categoria, data) {
-  $('#titulo').textContent = 'Código de barras'; $('#topo-extra').innerHTML = '';
-  tela.innerHTML = `<div class="cartao"><h2>Aponte para o código de barras</h2>
-    <div id="leitor" style="width:100%;border-radius:12px;overflow:hidden;background:#000;min-height:220px"></div>
-    <p class="pequeno">Segure firme, com o código inteiro aparecendo e boa luz.</p>
-    <button class="secundario" id="cod-img" style="margin-top:8px">🖼️ Ler o código de uma imagem da galeria</button>
-    <div id="leitor-arquivo" class="oculto"></div>
-    <label>Ou digite os números do código</label>
-    <div class="linha"><input id="cod-num" inputmode="numeric" placeholder="ex.: 7891000100103"><button class="fixo" id="cod-ok">Buscar</button></div>
-    <button class="fantasma" id="cod-voltar" style="margin-top:8px">Voltar</button></div>`;
-  let leitor = null, feito = false;
-  const parar = async () => { try { if (leitor?.isScanning) await leitor.stop(); } catch {} };
-  const usar = async codigo => { if (feito) return; feito = true; await parar(); processarCodigo(codigo, categoria, data).catch(e => { falha(e); telaLancar(categoria); }); };
-  $('#cod-voltar').onclick = async () => { feito = true; await parar(); telaLancar(categoria); };
-  $('#cod-img').onclick = () => {
-    const entrada = $('#entrada-foto'); entrada.value = '';
-    entrada.onchange = async () => {
-      if (!entrada.files[0]) return;
-      try {
-        await carregarLeitor(); await parar();
-        const F = window.Html5QrcodeSupportedFormats;
-        const l = new window.Html5Qrcode('leitor-arquivo', { verbose: false, formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128] });
-        const txt = await l.scanFile(entrada.files[0], false);
-        usar(String(txt).replace(/\D/g, ''));
-      } catch (e) { console.log('imagem:', e); aviso('Não achei código de barras nessa imagem. Tente outra ou digite os números.'); }
-    };
-    entrada.click();
-  };
-  $('#cod-ok').onclick = () => { const c = $('#cod-num').value.replace(/\D/g, ''); if (c.length < 8) return aviso('Digite o código completo'); usar(c); };
-  try {
-    await carregarLeitor();
-    if (feito) return;
-    const F = window.Html5QrcodeSupportedFormats;
-    leitor = new window.Html5Qrcode('leitor', { verbose: false, useBarCodeDetectorIfSupported: true,
-      formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128] });
-    await leitor.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 260, height: 120 } }, txt => usar(txt.replace(/\D/g, '')), () => {});
-  } catch (e) { console.log('leitor:', e); aviso('Câmera indisponível: digite os números do código'); }
-}
-async function processarCodigo(codigo, categoria, data) {
-  carregando('Procurando o produto…');
-  let r = await q(sb.from('alimentos').select('id').or(`and(fonte.eq.OFF,fonte_id.eq.${codigo}),codigo_barras.eq.${codigo}`).limit(1));
-  if (!r.length) {
-    const { data: resp, error } = await sb.functions.invoke('buscar-produtos', { body: { codigo } });
-    if (error) throw error;
-    if (resp?.erro && !resp?.naoEncontrado) aviso(resp.erro);
-    r = resp?.itens || [];
-  }
-  const seguir = alimento => {
-    const med = (alimento.medidas_caseiras || [])[0];
-    const g = med ? Number(med.gramas) : null;
-    telaConfirmacao({ categoria, data, origem: 'manual', itens: [{ nome: alimento.nome, alimento, alimento_id: alimento.id, gramas: g, quantidade: g, unidade: 'g',
-      medidaTexto: med ? `1 ${med.medida}${med.descricao ? ` (${med.descricao})` : ''} = ${n0(g)} g` : null, confianca: 'alta', alternativas: [],
-      observacao: alimento.fonte === 'OFF' ? 'Valores do rótulo (Open Food Facts) — confira com a embalagem.' : 'Produto que você cadastrou.' }] });
-  };
-  if (r.length) { estado.cacheAlimentos.delete(r[0].id); return seguir(await alimentoCompleto(r[0].id)); }
-  aviso('Produto não encontrado. Tire a foto da tabela para cadastrar.');
-  criarAlimento('', a => seguir(a), () => telaLancar(categoria), { codigo });
+
+// Produto cadastrado pela tabela nutricional: abre a confirmação com 1 porção do rótulo já preenchida.
+function confirmarProduto(alimento, categoria, data) {
+  const med = (alimento.medidas_caseiras || [])[0];
+  const g = med ? Number(med.gramas) : null;
+  telaConfirmacao({ categoria, data, origem: 'manual', itens: [{ nome: alimento.nome, alimento, alimento_id: alimento.id, gramas: g, quantidade: g, unidade: 'g',
+    medidaTexto: med ? `1 ${med.medida}${med.descricao ? ` (${med.descricao})` : ''} = ${n0(g)} g` : null, confianca: 'alta', alternativas: [],
+    observacao: 'Valores da tabela nutricional — confira com a embalagem.' }] });
 }
