@@ -1,8 +1,8 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612241710';
-import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612241710';
-import { CATEGORIAS } from './ia-refeicao.js?v=202612241710';
-import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612241710';
+import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612241720';
+import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612241720';
+import { CATEGORIAS } from './ia-refeicao.js?v=202612241720';
+import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612241720';
 
 const SUPABASE_URL = 'https://sfykiuewcjhfucbscnkb.supabase.co'; // mesmo banco do Controle TG (login único)
 const SUPABASE_CHAVE_PUBLICA = 'sb_publishable_rgEqFrdGnE3TUQOTKQ-GXQ_0XhlKuTz'; // chave pública (protegida por RLS)
@@ -229,7 +229,7 @@ async function telaHoje() {
   let html = `<div class="sub-topo">${ehHoje ? 'Vamos fazer um ótimo dia!' : ''}</div>
   <div class="data-linha"><div><div class="data-grande">${ehHoje ? 'Hoje' : esc(dataBR(estado.dia))}, ${new Date(estado.dia + 'T12:00:00').toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' })}</div>
     <div class="pequeno">Toque nas setas para ver outros dias</div></div>
-    <div class="seletor-data"><button class="redondo" id="ant">‹</button><input type="date" id="dia" value="${estado.dia}"><button class="redondo" id="prox">›</button></div></div>
+    <div class="seletor-data"><button class="redondo" id="ant" aria-label="Dia anterior">‹</button><label class="redondo calendario" aria-label="Escolher data">📅<input type="date" id="dia" value="${estado.dia}"></label><button class="redondo" id="prox" aria-label="Próximo dia">›</button>${ehHoje ? '' : '<button class="redondo" id="ir-hoje" style="font-size:12px;width:auto;padding:0 10px">Hoje</button>'}</div></div>
 
   <div class="cartao destaque">
     <div class="topo-destaque">
@@ -326,6 +326,7 @@ async function telaHoje() {
   $('#ant').onclick = () => { estado.dia = somaDias(estado.dia, -1); telaHoje().catch(falha); };
   $('#prox').onclick = () => { estado.dia = somaDias(estado.dia, 1); telaHoje().catch(falha); };
   $('#dia').onchange = e => { estado.dia = e.target.value || hojeISO(); telaHoje().catch(falha); };
+  if ($('#ir-hoje')) $('#ir-hoje').onclick = () => { estado.dia = hojeISO(); telaHoje().catch(falha); };
   $('#b-foto').onclick = () => telaLancar(ehHoje ? categoriaPeloHorario() : 'almoco');
   $('#b-treino').onclick = () => ir('treinos');
   $('#b-favs').onclick = () => usarFavorita(ehHoje ? categoriaPeloHorario() : 'almoco');
