@@ -1,5 +1,5 @@
 // Corrida: plano, modo treino, treinos próprios e histórico. Fica dentro da aba Treinos.
-import { PLANO, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio } from './corrida-plano.js?v=202612291140';
+import { PLANO, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio } from './corrida-plano.js?v=202612291150';
 
 const GUARDA = 'corridaEmAndamento';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -23,11 +23,38 @@ function guardar(s) { try { s ? localStorage.setItem(GUARDA, JSON.stringify({ ..
 export async function telaCorrida(contexto) {
   cx = contexto;
   const { sb, q } = cx;
-  const [cfg, meus, regs] = await Promise.all([
+  const [cfg, meus, regs, garmin] = await Promise.all([
     q(sb.from('corrida_config').select('*')), q(sb.from('corrida_treinos').select('*').order('criado_em')),
-    q(sb.from('corrida_registros').select('*').order('data', { ascending: false }).order('criado_em', { ascending: false }).limit(1000))]);
-  D = { cfg: cfg[0] || { ajuste_kmh: 0, voz: true }, meus, regs };
+    q(sb.from('corrida_registros').select('*').order('data', { ascending: false }).order('criado_em', { ascending: false }).limit(1000)), lerGarmin().catch(e => (console.error(e), []))]);
+  D = { cfg: cfg[0] || { ajuste_kmh: 0, voz: true }, meus, regs, garmin };
   desenhar();
+  // Treino recente ainda sem os dados do relógio: busca sozinho, no máximo a cada 10 min.
+  const limite = new Date(Date.now() - 2 * 864e5).toLocaleDateString('en-CA');
+  if (cx.temGarmin && regs.some(r => r.data >= limite && r.duracao_seg > 0 && !doRelogio(r)) && Date.now() - Number(localStorage.getItem('ultimaSincGarmin') || 0) > 6e5) sincronizar(3, true);
+}
+
+// ---------------- Garmin ----------------
+// Usa a sincronização que o app já tem (função sincronizar-garmin → tabela treinos).
+const lerGarmin = () => cx.temGarmin ? cx.q(cx.sb.from('treinos').select('id,data,duracao_min,distancia_km,fc_media,fc_max,kcal_ativas,cadencia:garmin_bruto->averageRunningCadenceInStepsPerMinute').eq('origem', 'garmin').eq('tipo', 'corrida').order('data', { ascending: false }).limit(200)) : Promise.resolve([]);
+// Liga cada treino do app à corrida do relógio no mesmo dia, com a duração mais próxima (diferença de até 40%).
+function pares() {
+  const usados = new Set(), m = new Map();
+  for (const r of D.regs.filter(x => x.duracao_seg > 0)) {
+    const g = D.garmin.filter(x => x.data === r.data && !usados.has(x.id)).map(x => [Math.abs(x.duracao_min * 60 - r.duracao_seg), x]).filter(([d]) => d <= r.duracao_seg * 0.4).sort((a, b) => a[0] - b[0])[0]?.[1];
+    if (g) { usados.add(g.id); m.set(r.id, g); }
+  }
+  return { m, soltas: D.garmin.filter(g => !usados.has(g.id)) };
+}
+const doRelogio = r => pares().m.get(r.id);
+const txtGarmin = g => [g.fc_media && `FC média ${g.fc_media}`, g.fc_max && `máx. ${g.fc_max}`, g.cadencia && `cadência ${Math.round(g.cadencia)}`, g.kcal_ativas && `${g.kcal_ativas} kcal`].filter(Boolean).join(' · ');
+async function sincronizar(dias, quieto = false) {
+  try {
+    const r = await cx.sincronizarGarmin(dias);
+    if (r?.erro) { if (!quieto) cx.aviso(r.erro); return; }
+    D.garmin = await lerGarmin();
+    if (!quieto) cx.aviso('Garmin sincronizado');
+  } catch (e) { if (!quieto) cx.falha(e); }
+  finally { if (sub === 'historico' && cx.tela.querySelector('.cor-abas')) desenhar(); }
 }
 
 function pintar(html) {
@@ -53,6 +80,7 @@ function desenhar() {
   t.querySelectorAll('[data-delreg]').forEach(b => b.onclick = () => apagarRegistro(D.regs.find(r => r.id == b.dataset.delreg)).catch(cx.falha));
   const aj = t.querySelector('#c-ajuste');
   if (aj) aj.onchange = async () => { try { await salvarConfig({ ajuste_kmh: Number(aj.value) }); cx.aviso('Velocidades ajustadas'); desenhar(); } catch (e) { cx.falha(e); } };
+  const gs = t.querySelector('#c-garmin'); if (gs) gs.onclick = () => { gs.disabled = true; gs.textContent = 'Sincronizando…'; sincronizar(30); };
   const vz = t.querySelector('#c-voz'); if (vz) vz.onchange = () => salvarConfig({ voz: vz.checked }).catch(cx.falha);
 }
 async function salvarConfig(m) {
@@ -89,16 +117,19 @@ function htmlTreinos() {
     <h3 class="cor-fase">Prontos, dos seus exemplos</h3>${PRONTOS.map((t, i) => cartao(t, `data-pronto="${i}"`)).join('')}`;
 }
 function htmlHistorico() {
-  const R = D.regs;
-  if (!R.length) return '<p class="cor-vazio">Seus treinos concluídos aparecem aqui, com quilômetros por semana e velocidade média.</p>';
+  const R = D.regs, { m, soltas } = pares();
+  const data = iso => new Date(iso + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
+  const garmin = cx.temGarmin ? `<section class="cor-cx"><h2>Garmin</h2><p class="cor-nota" style="margin-top:0">Grave a corrida no relógio como esteira. Batimentos e cadência entram no treino do mesmo dia.</p><button id="c-garmin" class="cor-sec cor-larg" style="margin:0">Sincronizar agora</button></section>` : '';
+  const so = soltas.length ? `<h3 class="cor-fase">Gravadas só no relógio</h3>${soltas.map(g => `<div class="cor-reg"><div><b>${nBR(g.distancia_km, 2)} km</b><small>${data(g.data)} · ${Math.round(g.duracao_min)} min</small><small>${txtGarmin(g)}</small></div></div>`).join('')}` : '';
+  if (!R.length) return garmin + '<p class="cor-vazio">Seus treinos concluídos aparecem aqui, com quilômetros por semana e velocidade média.</p>' + so;
   const seg = iso => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return d.toLocaleDateString('en-CA'); };
   const ini = new Date(seg(cx.hojeISO()) + 'T12:00:00');
   const sem = Array.from({ length: 8 }, (_, i) => { const d = new Date(ini); d.setDate(d.getDate() - 7 * (7 - i)); const k = d.toLocaleDateString('en-CA'); return { k, km: R.filter(r => seg(r.data) === k).reduce((a, r) => a + Number(r.distancia_km), 0) }; });
   const mx = Math.max(1, ...sem.map(s => s.km));
   const vm = r => r.corrida_seg > 0 ? r.corrida_km / r.corrida_seg * 3600 : 0;
-  return `<div class="cor-nums"><div><b>${nBR(R.reduce((a, r) => a + Number(r.distancia_km), 0))}</b><small>km no total</small></div><div><b>${nBR(Math.max(...R.map(r => Number(r.distancia_km))))}</b><small>km no maior treino</small></div><div><b>${R.length}</b><small>treinos</small></div></div>
+  return `${garmin}<div class="cor-nums"><div><b>${nBR(R.reduce((a, r) => a + Number(r.distancia_km), 0))}</b><small>km no total</small></div><div><b>${nBR(Math.max(...R.map(r => Number(r.distancia_km))))}</b><small>km no maior treino</small></div><div><b>${R.length}</b><small>treinos</small></div></div>
   <section class="cor-cx"><h2>Km por semana</h2><div class="cor-barras">${sem.map(s => `<div><small>${s.km ? nBR(s.km) : ''}</small><i style="height:${s.km / mx * 100}px"></i><small>${s.k.slice(8)}/${s.k.slice(5, 7)}</small></div>`).join('')}</div></section>
-  ${R.map(r => `<div class="cor-reg"><div><b>${esc(r.nome)}</b><small>${new Date(r.data + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' })} · ${nBR(r.distancia_km, 2)} km · ${relogio(r.duracao_seg)} · correndo a ${vel(vm(r))} km/h${r.esforco ? ` · esforço ${r.esforco}` : ''}${r.completo ? '' : ' · incompleto'}</small>${r.observacao ? `<small>${esc(r.observacao)}</small>` : ''}</div><button data-delreg="${r.id}" aria-label="Excluir registro">Excluir</button></div>`).join('')}`;
+  ${R.map(r => `<div class="cor-reg"><div><b>${esc(r.nome)}</b><small>${new Date(r.data + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' })} · ${nBR(r.distancia_km, 2)} km · ${relogio(r.duracao_seg)} · correndo a ${vel(vm(r))} km/h${r.esforco ? ` · esforço ${r.esforco}` : ''}${r.completo ? '' : ' · incompleto'}</small>${m.has(r.id) ? `<small class="cor-rel">Garmin: ${txtGarmin(m.get(r.id))}</small>` : ''}${r.observacao ? `<small>${esc(r.observacao)}</small>` : ''}</div><button data-delreg="${r.id}" aria-label="Excluir registro">Excluir</button></div>`).join('')}${so}`;
 }
 async function apagarRegistro(r) {
   if (!confirm('Excluir este registro de corrida?')) return;
