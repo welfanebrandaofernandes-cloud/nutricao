@@ -1,5 +1,6 @@
 // Corrida: plano, modo treino, treinos próprios e histórico. Fica dentro da aba Treinos.
-import { PLANO, FASES, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio, maisDias, diasEntre, agenda, mudarVelocidade, juntarPartes, proximasTrocas } from './corrida-plano.js?v=202612291330';
+import { PLANO, FASES, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio, maisDias, diasEntre, agenda, mudarVelocidade, juntarPartes, proximasTrocas } from './corrida-plano.js?v=202612291400';
+import { manterTela, telaAcesa } from './tela-acesa.js?v=202612291400';
 
 const GUARDA = 'corridaEmAndamento';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -273,13 +274,34 @@ async function ativarAvisos() {
 }
 let filaAvisos = Promise.resolve(), esperaAvisos = null, haAvisos = false;
 const mandar = lista => filaAvisos = filaAvisos.then(async () => { await cx.q(cx.sb.rpc('corrida_agendar_avisos', { p_avisos: lista })); if (lista.length) await funcao('disparar'); }).catch(e => console.error('avisos', e));
+const hora = seg => new Date(Date.now() + seg * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+const nomeEtapa = e => `${e.t === 'c' ? 'Corra' : 'Caminhe'} ${medida(e.orig ?? e)} a ${vel(e.v)} km/h`;
+const detalheEtapa = (e, depois, fim) => `${e.volta ? `Volta ${e.volta} de ${e.voltas}. ` : ''}Até ${hora(fim)}. ${depois ? `Depois: ${depois.t === 'c' ? 'corra' : 'caminhe'} ${medida(depois)} a ${vel(depois.v)}` : 'Última etapa'}`;
+// Avisos futuros; com agora = true, inclui um primeiro aviso imediato com a etapa em curso.
+function montar(s, agora = false) {
+  if (!s) return [];
+  const tr = proximasTrocas(s, Date.now()); if (!tr.length) return [];
+  const l = tr.map((x, i) => ({ x, fim: tr[i + 1]?.s })).filter(({ x }) => x.s > 4).slice(0, 400).map(({ x, fim }) => ({ s: Math.round((x.s - 3) * 10) / 10, // 3 s antes, para compensar a entrega
+    t: x.e ? nomeEtapa(x.e) : 'Treino concluído', c: x.e ? detalheEtapa(x.e, x.depois, fim) : 'Abra o app para salvar.' }));
+  if (agora && tr[0].s > 12) l.unshift({ s: 2, t: `Agora: ${nomeEtapa(s.etapas[s.i])}`, c: detalheEtapa(s.etapas[s.i], s.etapas[s.i + 1], tr[0].s) });
+  return l;
+}
+// Ao bloquear a tela ou trocar de app: envia na hora a etapa atual e reagenda as próximas.
+let acesso = null;
+const lembrarAcesso = async () => { try { acesso = (await cx.sb.auth.getSession()).data.session?.access_token ?? null; } catch {} };
+function avisarAoSair(s) {
+  if (!inscrito || !acesso || s.desde == null) return;
+  clearTimeout(esperaAvisos); haAvisos = true;
+  const envia = (caminho, corpo) => fetch(cx.url + caminho, { method: 'POST', keepalive: true, headers: { apikey: cx.chave, Authorization: `Bearer ${acesso}`, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
+  // o segundo pedido só apressa o envio; se o iPhone o cortar, o servidor manda sozinho em até 30 s
+  envia('/rest/v1/rpc/corrida_agendar_avisos', { p_avisos: montar(s, true) }).then(() => envia('/functions/v1/corrida-avisos', { acao: 'disparar' })).catch(e => console.error('avisos', e));
+}
 // Refaz a lista de avisos do treino. Sem treino correndo, apaga os que faltavam.
 function avisar(s, ms = 0) {
   if (!inscrito) return;
   clearTimeout(esperaAvisos);
   esperaAvisos = setTimeout(() => {
-    const lista = s ? proximasTrocas(s, Date.now()).filter(x => x.s > 4).slice(0, 400).map(x => ({ s: Math.round((x.s - 3) * 10) / 10, // 3 s antes, para compensar a entrega
-      t: x.e ? `${x.e.t === 'c' ? 'Corra' : 'Caminhe'} ${medida(x.e)} a ${vel(x.e.v)} km/h` : 'Treino concluído', c: x.e ? `${x.e.volta ? `Volta ${x.e.volta} de ${x.e.voltas}. ` : ''}${x.depois ? `Depois: ${x.depois.t === 'c' ? 'corra' : 'caminhe'} ${medida(x.depois)} a ${vel(x.depois.v)}` : 'Última etapa'}` : 'Abra o app para salvar.' })) : [];
+    const lista = montar(s);
     if (!lista.length && !haAvisos) return;
     haAvisos = lista.length > 0; mandar(lista);
   }, ms);
@@ -307,7 +329,7 @@ function audioMudo() {
 }
 
 // ---------------- som, voz e tela acesa ----------------
-let audio = null, trava = null;
+let audio = null;
 function prepararSom() { // precisa ser chamado dentro de um toque (regra do iPhone)
   try { if (navigator.audioSession) navigator.audioSession.type = controles() ? 'playback' : 'ambient'; } catch {}
   if (controles()) audioMudo().play().catch(() => {});
@@ -321,7 +343,6 @@ function falar(txt) {
   if (!D.cfg.voz) return;
   try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(txt); u.lang = 'pt-BR'; const v = speechSynthesis.getVoices().find(x => /pt.BR/i.test(x.lang)); if (v) u.voice = v; speechSynthesis.speak(u); } catch {}
 }
-async function manterTela() { try { trava = await navigator.wakeLock.request('screen'); } catch { trava = null; } }
 
 // ---------------- modo treino ----------------
 function abrirPlayer(s) {
@@ -364,9 +385,9 @@ function abrirPlayer(s) {
     const tudo = e.orig ? (e.km != null ? ((e.antes || 0) + kmDa(e, x)) / e.orig.km : ((e.antes || 0) + x) / e.orig.seg) : x / dur;
     $('bar').style.width = Math.min(100, tudo * 100) + '%';
     $('play').textContent = s.desde != null ? 'Pausar' : s.novo ? 'Começar' : 'Continuar';
-    $('tela').textContent = s.desde == null ? '' : trava && !trava.released ? 'Tela mantida acesa' : 'Mantenha a tela acesa para ouvir os avisos';
+    $('tela').textContent = s.desde == null ? '' : telaAcesa() ? 'Tela mantida acesa' : 'A tela pode apagar: desligue o Modo Pouca Energia';
   };
-  const pausar = () => { avancarRelogio(s, Date.now()); if (s.i < s.etapas.length) s.base += Date.now() - s.desde; s.desde = null; guardar(s); avisar(null); try { speechSynthesis.cancel(); trava?.release(); mudo?.pause(); } catch {} pinta(); };
+  const pausar = () => { avancarRelogio(s, Date.now()); if (s.i < s.etapas.length) s.base += Date.now() - s.desde; s.desde = null; guardar(s); avisar(null); try { speechSynthesis.cancel(); mudo?.pause(); } catch {} pinta(); };
   const irPara = i => { avancarRelogio(s, Date.now()); if (s.i >= s.etapas.length) return pinta(); s.real[s.i] = i > s.i ? passou() : 0; if (i <= s.i) i = juntarPartes(s, i); s.i = i; s.base = 0; s.real[i] = 0; if (s.desde != null) s.desde = Date.now(); ultimaEtapa = -1; guardar(s); pinta(); if (!fim && s.desde != null) avisar(s, 800); };
   // etapa anterior de verdade (não a parte anterior da mesma etapa)
   const inicio = i => { const g = s.etapas[i]?.g; while (g && s.etapas[i - 1]?.g === g) i--; return i; };
@@ -386,7 +407,7 @@ function abrirPlayer(s) {
     if (s.desde != null) pausar();
     if (!fim && confirm('Encerrar o treino agora? Você ainda poderá salvar o que fez.')) { s.real[s.i] = passou(); terminar(false); }
   };
-  const volta = () => { if (document.visibilityState === 'visible' && s.desde != null) { audio?.resume?.(); manterTela().then(pinta); } else guardar(s.novo ? null : s); };
+  const volta = () => { if (document.visibilityState === 'visible' && s.desde != null) { audio?.resume?.(); manterTela().then(pinta); } else { guardar(s.novo ? null : s); avisarAoSair(s); } };
   document.addEventListener('visibilitychange', volta);
   const midia = () => { // texto e andamento na tela bloqueada
     if (!controles() || !('mediaSession' in navigator) || fim) return;
@@ -398,8 +419,9 @@ function abrirPlayer(s) {
     } catch {}
   };
   if (controles() && 'mediaSession' in navigator) for (const [k, f] of [['play', () => { if (s.desde == null) $('play').click(); }], ['pause', () => { if (s.desde != null) $('play').click(); }], ['nexttrack', () => $('pro').click()], ['previoustrack', () => $('ant').click()]]) try { navigator.mediaSession.setActionHandler(k, () => { f(); midia(); }); } catch {}
+  lembrarAcesso(); const renova = setInterval(lembrarAcesso, 60000);
   const tique = setInterval(pinta, 200);
-  function fechar() { fim = true; clearInterval(tique); document.removeEventListener('visibilitychange', volta); try { trava?.release(); mudo?.pause(); if ('mediaSession' in navigator) { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } } catch {} p.remove(); document.body.style.overflow = ''; }
+  function fechar() { fim = true; clearInterval(tique); clearInterval(renova); document.removeEventListener('visibilitychange', volta); try { mudo?.pause(); if ('mediaSession' in navigator) { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } } catch {} p.remove(); document.body.style.overflow = ''; }
   function terminar(tudo) {
     s.desde = null; s.acabou = true; avisar(null);
     const completo = s.etapas.every((e, i) => s.real[i] >= segundosDa(e) - 1);

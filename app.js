@@ -2,7 +2,8 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612241725';
 import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612241725';
 import { CATEGORIAS } from './ia-refeicao.js?v=202612241725';
-import { telaCorrida, temCorridaAberta } from './corrida.js?v=202612291330';
+import './tela-acesa.js?v=202612291400'; // tela não apaga com o app aberto
+import { telaCorrida, temCorridaAberta } from './corrida.js?v=202612291400';
 import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612241725';
 
 const SUPABASE_URL = 'https://sfykiuewcjhfucbscnkb.supabase.co'; // mesmo banco do Controle TG (login único)
@@ -761,7 +762,7 @@ async function telaTreinos() {
   $('#tr-corrida').onclick = () => { estado.treinoModo = 'corrida'; telaTreinos().catch(falha); };
   $('#tr-geral').onclick = () => { estado.treinoModo = 'geral'; telaTreinos().catch(falha); };
   carregando();
-  if (modo === 'corrida') return telaCorrida({ sb, q, tela, aviso, falha, hojeISO, pesoAtual, usuarioId: estado.usuario.id, temGarmin: temGarmin(), sincronizarGarmin });
+  if (modo === 'corrida') return telaCorrida({ sb, q, tela, aviso, falha, hojeISO, pesoAtual, usuarioId: estado.usuario.id, temGarmin: temGarmin(), sincronizarGarmin, url: SUPABASE_URL, chave: SUPABASE_CHAVE_PUBLICA });
   const lista = await q(sb.from('treinos').select('*').order('data', { ascending: false }).order('criado_em', { ascending: false }).limit(60));
   const ultima = (await sb.from('garmin_sincronizacoes').select('*').order('criado_em', { ascending: false }).limit(1)).data?.[0];
   const garminIds = new Set(lista.filter(t => t.origem === 'garmin').map(t => t.data + t.tipo));
