@@ -12,6 +12,7 @@ export const TIPOS_CORRIDA = {
   leve: { nome: 'Corrida leve', cor: '#4ade80' },
   tiros: { nome: 'Tiros', cor: '#fb7185' },
   ritmo: { nome: 'Ritmo', cor: '#facc15' },
+  teste: { nome: 'Contrarrelógio', cor: '#f472b6' },
   longo: { nome: 'Longo', cor: '#a78bfa' },
   meu: { nome: 'Meu treino', cor: '#38bdf8' },
 };
@@ -34,6 +35,7 @@ const txt = {
   tiros: ['Desenvolver velocidade e fôlego.', 'Faça todas as voltas no mesmo ritmo. Se a última sair muito pior, a primeira foi rápida demais.', '7 a 8'],
   piramide: ['Treinar vários ritmos no mesmo dia.', 'Quanto maior o trecho, menor a velocidade. Guarde energia para a descida.', '7 a 8'],
   ritmo: ['Sustentar um ritmo firme por mais tempo, a base dos 15 km.', 'Confortavelmente difícil: dá para dizer poucas palavras, não uma frase.', '6 a 7'],
+  teste: ['Medir sua evolução. Anote a sensação e compare com o próximo teste.', 'A velocidade é uma sugestão: se sobrar no meio, suba 0,2 km/h. Termine cansado, mas inteiro.', '8 a 9'],
   longo: ['Construir a resistência para os 15 km.', 'Ritmo de conversa do começo ao fim. Leve água a partir de 60 minutos.', '4 a 5'],
   prog: ['Aprender a terminar forte mesmo cansado.', 'Segure a ansiedade no início: a velocidade só sobe na segunda metade.', '5 a 6'],
 };
@@ -48,12 +50,14 @@ const longoCC = (vezes, c, d, v) => T('longo', 'longoBase', vezes > 1 ? `Longo $
 const leve = (d, v) => T('leve', 'leve', `${f(d)} km leve`, [aq(3), bloco('Corrida leve', [conversa(km(d), v)]), des(3)]);
 const acel = (d, v, n = 4, va = 10) => T('leve', 'acel', `${f(d)} km leve + acelerações`, [aq(3), bloco('Corrida leve', [conversa(km(d), v)]), bloco('Acelerações', [anda(60), corre({ seg: 20 }, va)], n), des(4)]);
 const fartlek = (vezes, c, v, d, vl) => T('ritmo', 'fartlek', `Forte e fácil ${vezes}x`, [bloco('Aquecimento', [conversa(km(0.8), vl)]), bloco('Repetição sem parar', [corre(min(c), v), corre(min(d), vl)], vezes), des()]);
-const tiros = (vezes, dist, v, desc, aquec = 1, vl = 8) => T('tiros', 'tiros', `${vezes} × ${Math.round(dist * 1000)} m`, [bloco('Aquecimento', [conversa(km(aquec), vl), anda(90)]), bloco('Repetição', [corre(km(dist), v), anda(desc)], vezes), bloco('Desaquecimento', [conversa(km(aquec), vl)])]);
+const tiros = (vezes, dist, v, desc, aquec = 1, vl = 8) => T('tiros', 'tiros', `${vezes} × ${dist < 1 ? `${Math.round(dist * 1000)} m` : `${f(dist)} km`}`, [bloco('Aquecimento', [conversa(km(aquec), vl), anda(90)]), bloco('Repetição', [corre(km(dist), v), anda(desc)], vezes), bloco('Desaquecimento', [conversa(km(aquec), vl)])]);
 const variaveis = (vezes, forte, fraco, aquec = 1.2, vl = 8.3, desaq = aquec) => T('ritmo', 'fartlek', `${vezes * 2} × 400 m alternados`, [bloco('Aquecimento', [conversa(km(aquec), vl)]), bloco('Repetição sem parar', [corre(km(0.4), forte), corre(km(0.4), fraco)], vezes), bloco('Desaquecimento', [anda(90), conversa(km(desaq), vl)])]);
 const ritmo = (vezes, dist, v, vl = 8.2) => T('ritmo', 'ritmo', vezes > 1 ? `Ritmo ${vezes} × ${f(dist)} km` : `Ritmo ${f(dist)} km direto`, [bloco('Aquecimento', [conversa(km(1), vl)]), vezes > 1 ? bloco('Ritmo firme', [corre(km(dist), v), anda(120)], vezes) : bloco('Ritmo firme', [corre(km(dist), v)]), bloco('Desaquecimento', [anda(60), conversa(km(0.8), vl)])]);
 const piramide = (aj = 0) => T('tiros', 'piramide', 'Pirâmide', [bloco('Aquecimento', [conversa(km(1), 8.4), anda(90)]),
   bloco('Pirâmide', [[0.2, 11.2, 60], [0.4, 10.9, 90], [0.8, 10.1, 90], [1.2, 9.9, 120], [0.8, 10.1, 90], [0.4, 10.9, 90], [0.2, 11.2, 60]].flatMap(([d, v, s]) => [corre(km(d), r1(v + aj)), anda(s)])),
   bloco('Desaquecimento', [conversa(km(1), 8.4)])]);
+const contra = (d, v, vl = 8) => T('teste', 'teste', `${f(d)} km contrarrelógio`, [bloco('Aquecimento', [conversa(km(0.8), vl), anda(120)]), bloco('Contrarrelógio', [corre(km(d), v)]), bloco('Desaquecimento', [anda(120), conversa(km(0.5), vl)])]);
+const forteLeve = (vezes, forte, fraco, vl = 8.2) => T('ritmo', 'fartlek', '1 km forte/leve', [bloco('Aquecimento', [conversa(km(0.8), vl)]), bloco('Repetição sem parar', [corre(km(1), forte), corre(km(1), fraco)], vezes), des()]);
 const longo = (d, v) => T('longo', 'longo', `${f(d)} km longo`, [aq(3), bloco('Longo', [conversa(km(d), v)]), des()]);
 const longoProg = (d, v) => { const a = r1(d * 0.5), b = r1(d * 0.3), c = r1(d - a - b);
   return T('longo', 'prog', `${f(d)} km longo progressivo`, [aq(3), bloco('Longo progressivo', [conversa(km(a), v), corre(km(b), r1(v + 0.3)), corre(km(c), r1(v + 0.6))]), des()]); };
@@ -77,22 +81,22 @@ const S = [
   ['Correr sem parar', [blocosCC(2, 11, 1, 7.8), escada([3, 4, 5, 4, 3], 1, 7.9), leve3Direto()]],
   ['Ganhar ritmo', [leve(3, 7.9), fartlek(5, 1, 9, 2, 7.9), longo(4, 7.8)]],
   ['Ganhar ritmo', [acel(3, 8, 4, 9.5), tiros(4, 0.4, 9.6, 90), longoProg(5, 7.8)]],
-  ['Ganhar ritmo', [leve(3, 8), variaveis(2, 9, 8.2, 0.8, 8), longo(4, 7.9)], true],
+  ['Ganhar ritmo', [leve(3, 8), contra(2, 9.2), longo(4, 7.9)], true],
   ['Ganhar ritmo', [leve(4, 8), tiros(5, 0.4, 10, 75), longo(6, 7.9)]],
-  ['Ganhar ritmo', [acel(4, 8.1), ritmo(2, 1, 9, 8.1), longoProg(7, 7.9)]],
+  ['Ganhar ritmo', [acel(4, 8.1), variaveis(3, 9.4, 8.6, 1, 8.1), longoProg(7, 7.9)]],
   ['Ganhar ritmo', [leve(4.5, 8.2), tiros(3, 0.8, 9.7, 90, 1, 8.2), longo(8, 8)]],
-  ['Ganhar ritmo', [leve(3.5, 8.2), fartlek(5, 1, 9.5, 2, 8.1), longo(6, 8)], true],
+  ['Ganhar ritmo', [leve(3.5, 8.2), contra(3, 9.3), longo(6, 8)], true],
   ['Chegar aos 15 km', [leve(5, 8.2), piramide(-0.4), longoProg(9, 8)]],
-  ['Chegar aos 15 km', [acel(4.5, 8.2), ritmo(2, 1.5, 9.2), longo(10, 8.1)]],
+  ['Chegar aos 15 km', [acel(4.5, 8.2), forteLeve(2, 9.4, 8.3), longo(10, 8.1)]],
   ['Chegar aos 15 km', [leve(5, 8.3), tiros(6, 0.4, 10.4, 60, 1.3, 8.3), longoProg(11, 8)]],
-  ['Chegar aos 15 km', [leve(4, 8.3), variaveis(3, 9.6, 8.8, 1), longo(8, 8.1)], true],
-  ['Chegar aos 15 km', [leve(5.5, 8.3), tiros(4, 0.8, 9.9, 90, 1, 8.3), longoProg(12, 8)]],
+  ['Chegar aos 15 km', [leve(4, 8.3), contra(5, 9.3, 8.2), longo(8, 8.1)], true],
+  ['Chegar aos 15 km', [leve(5.5, 8.3), tiros(3, 1, 9.8, 90, 1, 8.3), longoProg(12, 8)]],
   ['Chegar aos 15 km', [acel(5, 8.3), ritmo(1, 3, 9.2), longo(13, 8.1)]],
   ['Chegar aos 15 km', [leve(5, 8.3), piramide(-0.2), longo(10, 8.1)], true],
   ['Chegar aos 15 km', [leve(4, 8.3), acel(2.5, 8.3), { ...longo(15, 8), nome: '15 km: o objetivo' }]],
 ];
 function leve3Direto() { return { ...T('longo', 'longoBase', '3 km sem parar', [aq(), bloco('Sem parar', [conversa(km(3), 7.7)]), des(5)]) }; }
-export const PLANO = S.map(([fase, treinos, recuperacao = false], i) => ({ semana: i + 1, fase, recuperacao, treinos: treinos.map((t, j) => ({ ...t, chave: `s${i + 1}-${j + 1}` })) }));
+export const PLANO = S.map(([fase, t, recuperacao = false], i) => [fase, i ? [t[1], t[0], t[2]] : t, recuperacao]).map(([fase, treinos, recuperacao], i) => ({ semana: i + 1, fase, recuperacao, treinos: treinos.map((t, j) => ({ ...t, chave: `s${i + 1}-${j + 1}` })) }));
 export const TODOS_DO_PLANO = PLANO.flatMap(s => s.treinos.map(t => ({ ...t, semana: s.semana })));
 
 // ---- os treinos que ele mandou como exemplo ----
@@ -129,4 +133,14 @@ export function avancarRelogio(s, agora) {
     s.real[s.i] = dur / 1000; s.desde += dur - s.base; s.base = 0; s.i++;
   }
   return s;
+}
+
+// ---- calendário livre ---- a pessoa marca os dias; os treinos pendentes entram nesses dias, em ordem.
+export const maisDias = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); };
+export const diasEntre = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5);
+export function agenda(registros, datas, hoje) {
+  const feitos = new Set(registros.filter(r => r.plano_chave && r.avancar).map(r => r.plano_chave));
+  const correuHoje = registros.some(r => r.data === hoje && r.duracao_seg > 0);
+  const livres = [...new Set(datas)].sort().filter(d => d > hoje || (d === hoje && !correuHoje));
+  return TODOS_DO_PLANO.filter(t => !feitos.has(t.chave)).slice(0, livres.length).map((t, i) => ({ data: livres[i], treino: t }));
 }

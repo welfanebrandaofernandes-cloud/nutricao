@@ -1,5 +1,5 @@
 // Corrida: plano, modo treino, treinos próprios e histórico. Fica dentro da aba Treinos.
-import { PLANO, FASES, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio } from './corrida-plano.js?v=202612291205';
+import { PLANO, FASES, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio, maisDias, diasEntre, agenda } from './corrida-plano.js?v=202612291220';
 
 const GUARDA = 'corridaEmAndamento';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -26,7 +26,7 @@ export async function telaCorrida(contexto) {
   const [cfg, meus, regs, garmin] = await Promise.all([
     q(sb.from('corrida_config').select('*')), q(sb.from('corrida_treinos').select('*').order('criado_em')),
     q(sb.from('corrida_registros').select('*').order('data', { ascending: false }).order('criado_em', { ascending: false }).limit(1000)), lerGarmin().catch(e => (console.error(e), []))]);
-  D = { cfg: cfg[0] || { ajuste_kmh: 0, voz: true }, meus, regs, garmin };
+  D = { cfg: { ajuste_kmh: 0, voz: true, datas: [], ...cfg[0] }, meus, regs, garmin };
   desenhar();
   // Treino recente ainda sem os dados do relógio: busca sozinho, no máximo a cada 10 min.
   const limite = new Date(Date.now() - 2 * 864e5).toLocaleDateString('en-CA');
@@ -78,15 +78,16 @@ function desenhar() {
   t.querySelectorAll('[data-meu]').forEach(b => b.onclick = () => detalhe(D.meus.find(x => x.id == b.dataset.meu)));
   const novo = t.querySelector('#c-novo'); if (novo) novo.onclick = () => editor({ nome: '', blocos: structuredClone(PRONTOS[0].blocos) });
   t.querySelectorAll('[data-delreg]').forEach(b => b.onclick = () => apagarRegistro(D.regs.find(r => r.id == b.dataset.delreg)).catch(cx.falha));
+  ligarCalendario(t);
   const aj = t.querySelector('#c-ajuste');
   if (aj) aj.onchange = async () => { try { await salvarConfig({ ajuste_kmh: Number(aj.value) }); cx.aviso('Velocidades ajustadas'); desenhar(); } catch (e) { cx.falha(e); } };
   const gs = t.querySelector('#c-garmin'); if (gs) gs.onclick = () => { gs.disabled = true; gs.textContent = 'Sincronizando…'; sincronizar(30); };
   const vz = t.querySelector('#c-voz'); if (vz) vz.onchange = () => salvarConfig({ voz: vz.checked }).catch(cx.falha);
 }
 async function salvarConfig(m) {
-  const n = { ajuste_kmh: D.cfg.ajuste_kmh, voz: D.cfg.voz, ...m };
+  const { ajuste_kmh, voz, datas } = { ...D.cfg, ...m }, n = { ajuste_kmh, voz, datas };
   await cx.q(cx.sb.from('corrida_config').upsert({ usuario_id: cx.usuarioId, ...n, atualizado_em: new Date().toISOString() }));
-  D.cfg = n;
+  D.cfg = { ...D.cfg, ...m };
 }
 
 // o ajuste geral de velocidade vale só para o plano; treinos próprios ficam como foram escritos
@@ -96,19 +97,59 @@ const fita = t => { // desenho do treino: largura = tempo, altura = velocidade
   const es = expandir(blocosDe(t)); return `<div class="cor-fita" aria-hidden="true">${es.map(e => `<i style="flex:${segundosDa(e)} 0 0;height:${e.t === 'd' ? 22 : Math.max(35, Math.min(100, (e.v - 5) * 17))}%;${e.t === 'd' ? '' : `background:${corDe(t)}`}"></i>`).join('')}</div>`;
 };
 
+const DIAS = ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'];
+const dia = (iso, op = { day: 'numeric', month: 'short' }) => new Date(iso + 'T12:00:00').toLocaleDateString('pt-BR', op);
+const quando = iso => { const h = cx.hojeISO(); return iso === h ? 'Hoje' : iso === maisDias(h, 1) ? 'Amanhã' : dia(iso, { weekday: 'long', day: 'numeric', month: 'short' }); };
+
+const marcados = () => agenda(D.regs, D.cfg.datas, cx.hojeISO());
+const dataDe = t => marcados().find(a => a.treino.chave === t.chave)?.data;
+let mes = null; // mês aberto no calendário (AAAA-MM)
+
+function htmlMes() {
+  const hoje = cx.hojeISO(), [a, m] = (mes ??= hoje.slice(0, 7)).split('-').map(Number), n = new Date(a, m, 0).getDate(), vazios = (new Date(a, m - 1, 1).getDay() + 6) % 7;
+  const ag = new Map(marcados().map(x => [x.data, x.treino])), feitos = new Map(D.regs.filter(r => r.duracao_seg > 0).map(r => [r.data, r]));
+  const cel = Array.from({ length: n }, (_, i) => {
+    const iso = `${mes}-${String(i + 1).padStart(2, '0')}`, t = ag.get(iso), r = feitos.get(iso), marc = D.cfg.datas.includes(iso);
+    const cor = t ? corDe(t) : r ? corDe(TODOS_DO_PLANO.find(x => x.chave === r.plano_chave) || {}) : '';
+    return `<button data-data="${iso}" ${iso < hoje || r ? 'disabled' : ''} aria-pressed="${marc}" aria-label="${dia(iso, { day: 'numeric', month: 'long' })}${r ? ', treino feito' : t ? ', ' + esc(t.nome) : ''}" class="${iso === hoje ? 'hoje' : ''} ${r ? 'feito' : ''}" ${cor ? `style="--c:${cor}"` : ''}>${i + 1}${r ? '<i>✓</i>' : ''}</button>`;
+  });
+  return `<section class="cor-cx" id="k-mes"><div class="cor-mes"><button data-mes="-1" aria-label="Mês anterior" ${mes <= hoje.slice(0, 7) && !D.regs.length ? 'disabled' : ''}>‹</button><h2>${new Date(a, m - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}</h2><button data-mes="1" aria-label="Próximo mês">›</button></div>
+    <div class="cor-grade">${DIAS.map(d => `<small>${d}</small>`).join('')}${'<span></span>'.repeat(vazios)}${cel.join('')}</div>
+    <p class="cor-nota" style="margin-bottom:0">Toque nos dias em que vai correr. A cor mostra o tipo do treino. Se faltar, ele passa para o próximo dia marcado.</p>${avisoDias()}</section>`;
+}
+function avisoDias() { // orientação, sem bloquear
+  const hoje = cx.hojeISO(), ds = [...new Set([...marcados().map(x => x.data), ...D.regs.filter(r => r.duracao_seg > 0 && diasEntre(r.data, hoje) <= 7).map(r => r.data)])].sort();
+  const seg = ds.find((d, i) => ds[i + 1] >= hoje && diasEntre(d, ds[i + 1]) === 1), cheia = ds.find((d, i) => ds[i + 4] >= hoje && diasEntre(d, ds[i + 4]) < 7);
+  const m = [];
+  if (seg) m.push(`${dia(seg)} e ${dia(maisDias(seg, 1))} são dias seguidos. Se puder, deixe um dia de descanso entre as corridas.`);
+  if (cheia) m.push('Há 5 corridas ou mais em 7 dias. O plano foi pensado para cerca de 3 por semana.');
+  return m.map(x => `<p class="cor-alerta">${x}</p>`).join('');
+}
 function htmlPlano() {
-  const px = proximo(D.regs);
-  const feitos = new Map(D.regs.filter(r => r.plano_chave && r.avancar).map(r => [r.plano_chave, r]));
-  const atual = px ? px.semana : PLANO.length;
-  const linha = t => `<button class="cor-linha ${feitos.has(t.chave) ? 'feito' : ''} ${px?.chave === t.chave ? 'agora' : ''}" data-plano="${t.chave}" style="--c:${corDe(t)}"><span class="cor-marca">${feitos.has(t.chave) ? '✓' : ''}</span><span class="cor-nome"><b>${esc(t.nome)}</b><small>${TIPOS_CORRIDA[t.tipo].nome}</small></span><small class="cor-dir">${resumo(t)}</small></button>`;
-  return `${px ? `<section class="cor-prox" style="--c:${corDe(px)}"><small>Próximo treino · semana ${px.semana} de ${PLANO.length}</small><h2>${esc(px.nome)}</h2><p>${TIPOS_CORRIDA[px.tipo].nome} · ${resumo(px)}</p><p class="cor-obj">${esc(px.obj)}</p>${fita(px)}<button data-plano="${px.chave}">Ver e começar</button></section>`
+  const px = proximo(D.regs), hoje = cx.hojeISO(), ag = marcados(), dpx = ag[0]?.data;
+  const feitos = new Map(D.regs.filter(r => r.plano_chave && r.avancar).map(r => [r.plano_chave, r])), dt = new Map(ag.map(x => [x.treino.chave, x.data]));
+  const cartao = t => { const r = feitos.get(t.chave), d = dt.get(t.chave); return `<button class="cor-trein ${r ? 'feito' : ''} ${px?.chave === t.chave ? 'agora' : ''}" data-plano="${t.chave}" style="--c:${corDe(t)}"><b>${esc(t.nome)}</b><small>${r ? (r.duracao_seg ? `feito em ${dia(r.data)}` : 'pulado') : d ? quando(d) : 'sem dia marcado'} · ${resumo(t)}</small></button>`; };
+  const nAtual = px ? px.semana : PLANO.length, ult = D.regs.find(r => r.duracao_seg > 0), parado = ult ? diasEntre(ult.data, hoje) : 0;
+  return `${px ? `<section class="cor-prox" style="--c:${corDe(px)}"><small>${dpx ? quando(dpx) : 'Próximo treino'} · semana ${px.semana} de ${PLANO.length}</small><h2>${esc(px.nome)}</h2><p>${TIPOS_CORRIDA[px.tipo].nome} · ${resumo(px)}</p><p class="cor-obj">${esc(px.obj)}</p>${fita(px)}<button data-plano="${px.chave}">Ver e começar</button></section>`
     : '<section class="cor-prox" style="--c:#a78bfa"><h2>Plano concluído</h2><p>Você completou as 24 semanas até os 15 km.</p></section>'}
+  ${px && parado >= 14 ? `<p class="cor-alerta">Você está há ${parado} dias sem correr. Antes de avançar, vale refazer um treino que já concluiu.</p>` : ''}
+  ${htmlMes()}
   <div class="cor-prog"><div><b>${feitos.size}</b> de ${TODOS_DO_PLANO.length} treinos</div><i><u style="width:${feitos.size / TODOS_DO_PLANO.length * 100}%"></u></i></div>
-  <p class="cor-nota">3 treinos por semana, com pelo menos um dia de descanso entre eles. Correndo, você deve conseguir falar frases curtas; se não conseguir, baixe a velocidade.</p>
-  ${PLANO.map((s, i) => `${s.fase !== PLANO[i - 1]?.fase ? `<h3 class="cor-fase">${s.fase}</h3><p class="cor-nota" style="margin-top:0">${FASES[s.fase]}</p>` : ''}<details class="cor-semana" ${s.semana === atual ? 'open' : ''}><summary><b>Semana ${s.semana}</b>${s.recuperacao ? '<em>mais leve</em>' : ''}<small>${s.treinos.filter(t => feitos.has(t.chave)).length}/3 · ${nBR(s.treinos.reduce((a, t) => a + totais(expandir(blocosDe(t))).km, 0))} km</small></summary>${s.treinos.map(linha).join('')}</details>`).join('')}
+  <p class="cor-nota">Cada semana do plano tem 3 treinos: qualidade, leve e longo. Se suas folgas forem poucas, ela pode levar mais de 7 dias, sem problema.</p>
+  ${PLANO.map((s, i) => `${s.fase !== PLANO[i - 1]?.fase ? `<h3 class="cor-fase">${s.fase}</h3><p class="cor-nota" style="margin-top:0">${FASES[s.fase]}</p>` : ''}<details class="cor-cal ${s.semana === nAtual ? 'esta' : ''}" ${s.semana === nAtual || s.semana === nAtual + 1 ? 'open' : ''}><summary><span><b>Semana ${s.semana}</b><small>Total: ${nBR(s.treinos.reduce((a, t) => a + totais(expandir(blocosDe(t))).km, 0))} km</small></span>${s.recuperacao ? '<em>Mais leve</em>' : ''}</summary><div class="cor-tres">${s.treinos.map(cartao).join('')}</div></details>`).join('')}
   <section class="cor-cx"><label for="c-ajuste">Ajustar as velocidades de corrida do plano</label><select id="c-ajuste">${[-1.5, -1, -0.5, -0.3, 0, 0.3, 0.5, 1, 1.5].map(v => `<option value="${v}" ${Number(D.cfg.ajuste_kmh) === v ? 'selected' : ''}>${v === 0 ? 'Como está no plano' : `${v > 0 ? '+' : '−'}${vel(Math.abs(v))} km/h`}</option>`).join('')}</select>
   <label class="cor-chk"><input type="checkbox" id="c-voz" ${D.cfg.voz ? 'checked' : ''}> Avisos por voz durante o treino</label></section>
   <p class="cor-nota">Pare e procure atendimento se sentir dor no peito, tontura ou falta de ar fora do normal. Depois de muito tempo parado, vale fazer uma avaliação médica antes de aumentar a intensidade.</p>`;
+}
+let fila = Promise.resolve();
+function ligarCalendario(t) {
+  const redesenha = () => { const y = window.scrollY; desenhar(); window.scrollTo(0, y); };
+  t.querySelectorAll('[data-mes]').forEach(b => b.onclick = () => { const [a, m] = mes.split('-').map(Number), d = new Date(a, m - 1 + Number(b.dataset.mes), 1); mes = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; redesenha(); });
+  t.querySelectorAll('[data-data]').forEach(b => b.onclick = () => {
+    const x = b.dataset.data, antes = D.cfg.datas, datas = antes.includes(x) ? antes.filter(d => d !== x) : [...antes, x].sort();
+    D.cfg = { ...D.cfg, datas }; redesenha(); // mostra na hora; grava em seguida, um toque por vez
+    fila = fila.then(() => salvarConfig({})).catch(e => { cx.falha(e); D.cfg = { ...D.cfg, datas: antes }; if (sub === 'plano' && document.querySelector('#k-mes')) redesenha(); });
+  });
 }
 function htmlTreinos() {
   const cartao = (t, attr) => `<button class="cor-cartao" ${attr} style="--c:${corDe(t)}"><b>${esc(t.nome)}</b><small>${resumo(t)}</small>${fita(t)}</button>`;
@@ -141,7 +182,7 @@ async function apagarRegistro(r) {
 // ---------------- detalhe ----------------
 function detalhe(t) {
   const blocos = blocosDe(t), x = totais(expandir(blocos)); let n = 0;
-  pintar(`<button class="cor-voltar" id="c-voltar">‹ Voltar</button><section class="cor-capa" style="--c:${corDe(t)}"><small>${TIPOS_CORRIDA[t.tipo || 'meu'].nome}${t.semana ? ` · semana ${t.semana}` : ''}</small><h2>${esc(t.nome)}</h2>${fita(t)}<div class="cor-nums"><div><b>${nBR(x.km)}</b><small>km</small></div><div><b>${Math.round(x.seg / 60)}</b><small>min</small></div><div><b>${nBR(x.corridaKm)}</b><small>km correndo</small></div></div></section>
+  pintar(`<button class="cor-voltar" id="c-voltar">‹ Voltar</button><section class="cor-capa" style="--c:${corDe(t)}"><small>${TIPOS_CORRIDA[t.tipo || 'meu'].nome}${t.semana ? ` · semana ${t.semana}${dataDe(t) ? ` · ${quando(dataDe(t))}` : ''}` : ''}</small><h2>${esc(t.nome)}</h2>${fita(t)}<div class="cor-nums"><div><b>${nBR(x.km)}</b><small>km</small></div><div><b>${Math.round(x.seg / 60)}</b><small>min</small></div><div><b>${nBR(x.corridaKm)}</b><small>km correndo</small></div></div></section>
     ${t.obj ? `<section class="cor-cx cor-did"><h2>Para que serve</h2><p>${esc(t.obj)}</p><h2>Como fazer</h2><p>${esc(t.como)}</p><h2>Esforço esperado</h2><p>${t.esf} de 10</p></section>` : ''}
     ${blocos.map(b => { const princ = !/aquec/i.test(b.titulo); return `<section class="cor-bloco ${princ ? 'princ' : ''}" style="--c:${corDe(t)}"><header><b>${esc(b.titulo)}</b>${b.vezes > 1 ? `<span>${b.vezes} vezes</span>` : ''}</header>${b.etapas.map(e => `<div class="cor-et ${e.t}"><span>${++n}</span><div><b>${medida(e)}${e.conv ? ' em ritmo de conversa' : e.t === 'c' ? ` a ${vel(e.v)} km/h` : ' caminhando'}</b><small>${e.conv ? `${e.km != null ? `${relogio(segundosDa(e))} · ` : ''}até ${vel(e.v)} km/h, ou mais lento` : e.t === 'c' ? `${e.km != null ? `${relogio(segundosDa(e))} · ` : ''}faixa ${vel(e.v - 0.3)} a ${vel(e.v + 0.3)}` : `cerca de ${vel(e.v)} km/h`}</small></div><em>${e.t === 'c' ? 'Corrida' : 'Descanso'}</em></div>`).join('')}</section>`; }).join('')}
     <button class="cor-ir" id="c-comecar">Começar treino</button>
