@@ -2,6 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202612241725';
 import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202612241725';
 import { CATEGORIAS } from './ia-refeicao.js?v=202612241725';
+import { telaCorrida, temCorridaAberta } from './corrida.js?v=202612291140';
 import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202612241725';
 
 const SUPABASE_URL = 'https://sfykiuewcjhfucbscnkb.supabase.co'; // mesmo banco do Controle TG (login único)
@@ -157,7 +158,7 @@ async function iniciar() {
   estado.perfil = (await q(sb.from('perfis').select('*').eq('usuario_id', session.user.id))).at(0) || null;
   $('#abas').classList.remove('oculto');
   try { if (temGarmin() && Date.now() - Number(localStorage.getItem('ultimaSincGarmin') || 0) > 2 * 3600 * 1000) sincronizarGarmin(3).catch(() => {}); } catch {}
-  ir(perfilCompleto(estado.perfil) ? 'hoje' : 'perfil');
+  ir(!perfilCompleto(estado.perfil) ? 'perfil' : temCorridaAberta() ? 'treinos' : 'hoje');
   if (!perfilCompleto(estado.perfil)) aviso('Preencha seu perfil para os cálculos funcionarem.');
 }
 function telaNovaSenha(msg = '') {
@@ -752,8 +753,15 @@ async function salvarRefeicao({ data, categoria, origem, fotoCaminho = null, ia 
 
 // ---------------- TREINOS ----------------
 const TIPOS = { musculacao: 'Musculação', corrida: 'Corrida', natacao: 'Natação', caminhada: 'Caminhada', bicicleta: 'Bicicleta', escada: 'Escada', outro: 'Outra atividade' };
+// Seletor no topo da aba: Corrida (plano e modo treino) ou Geral (Garmin, registro manual e histórico).
 async function telaTreinos() {
-  $('#titulo').textContent = 'Treinos'; carregando();
+  const modo = estado.treinoModo || 'corrida', ativo = m => modo === m ? 'background:var(--primaria);color:#fff' : '';
+  $('#titulo').textContent = 'Treinos';
+  $('#topo-extra').innerHTML = `<div class="chips" style="margin:0"><button id="tr-corrida" style="${ativo('corrida')}">Corrida</button><button id="tr-geral" style="${ativo('geral')}">Geral</button></div>`;
+  $('#tr-corrida').onclick = () => { estado.treinoModo = 'corrida'; telaTreinos().catch(falha); };
+  $('#tr-geral').onclick = () => { estado.treinoModo = 'geral'; telaTreinos().catch(falha); };
+  carregando();
+  if (modo === 'corrida') return telaCorrida({ sb, q, tela, aviso, falha, hojeISO, pesoAtual, usuarioId: estado.usuario.id });
   const lista = await q(sb.from('treinos').select('*').order('data', { ascending: false }).order('criado_em', { ascending: false }).limit(60));
   const ultima = (await sb.from('garmin_sincronizacoes').select('*').order('criado_em', { ascending: false }).limit(1)).data?.[0];
   const garminIds = new Set(lista.filter(t => t.origem === 'garmin').map(t => t.data + t.tipo));

@@ -1,0 +1,281 @@
+// Corrida: plano, modo treino, treinos próprios e histórico. Fica dentro da aba Treinos.
+import { PLANO, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio } from './corrida-plano.js?v=202612291140';
+
+const GUARDA = 'corridaEmAndamento';
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const nBR = (v, c = 1) => Number(v || 0).toLocaleString('pt-BR', { maximumFractionDigits: c });
+const vel = v => Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const relogio = s => { s = Math.max(0, Math.ceil(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
+const medida = e => e.km != null ? (e.km < 1 ? `${Math.round(e.km * 1000)} m` : `${nBR(e.km, 2)} km`) : e.seg < 120 ? `${e.seg} s` : `${e.seg % 60 ? relogio(e.seg) : e.seg / 60} min`;
+const falada = e => e.km != null ? (e.km < 1 ? `${Math.round(e.km * 1000)} metros` : `${nBR(e.km, 2)} ${e.km < 2 ? 'quilômetro' : 'quilômetros'}`)
+  : e.seg < 60 || e.seg % 60 && e.seg < 120 ? `${e.seg} segundos` : `${Math.floor(e.seg / 60)} minuto${e.seg >= 120 ? 's' : ''}${e.seg % 60 ? ` e ${e.seg % 60}` : ''}`;
+const frase = e => e.t === 'c' ? `Corra ${falada(e)}, a ${vel(e.v)}` : `Caminhe ${falada(e)}`;
+const corDe = t => TIPOS_CORRIDA[t.tipo || 'meu'].cor;
+
+let cx = null; // { sb, q, tela, aviso, falha, hojeISO, pesoAtual }
+let D = null;  // dados carregados
+let sub = 'plano';
+
+export function temCorridaAberta() { return !!ler(); }
+function ler() { try { return JSON.parse(localStorage.getItem(GUARDA)); } catch { return null; } }
+function guardar(s) { try { s ? localStorage.setItem(GUARDA, JSON.stringify({ ...s, visto: Date.now() })) : localStorage.removeItem(GUARDA); } catch {} }
+
+export async function telaCorrida(contexto) {
+  cx = contexto;
+  const { sb, q } = cx;
+  const [cfg, meus, regs] = await Promise.all([
+    q(sb.from('corrida_config').select('*')), q(sb.from('corrida_treinos').select('*').order('criado_em')),
+    q(sb.from('corrida_registros').select('*').order('data', { ascending: false }).order('criado_em', { ascending: false }).limit(1000))]);
+  D = { cfg: cfg[0] || { ajuste_kmh: 0, voz: true }, meus, regs };
+  desenhar();
+}
+
+function pintar(html) {
+  cx.tela.innerHTML = `<div class="cor">${html}</div>`;
+  window.scrollTo(0, 0);
+}
+function desenhar() {
+  const abas = [['plano', 'Plano'], ['treinos', 'Meus treinos'], ['historico', 'Histórico']];
+  const pend = ler();
+  pintar(`<div class="cor-abas" role="tablist">${abas.map(([k, n]) => `<button role="tab" aria-selected="${k === sub}" data-sub="${k}">${n}</button>`).join('')}</div>
+    ${pend ? `<div class="cor-pend"><b>Treino em andamento</b><span>${esc(pend.treino.nome)}</span><div class="linha"><button id="c-retomar">Retomar</button><button id="c-descartar" class="cor-sec">Descartar</button></div></div>` : ''}
+    ${{ plano: htmlPlano, treinos: htmlTreinos, historico: htmlHistorico }[sub]()}`);
+  const t = cx.tela;
+  t.querySelectorAll('[data-sub]').forEach(b => b.onclick = () => { sub = b.dataset.sub; desenhar(); });
+  if (pend) {
+    t.querySelector('#c-retomar').onclick = () => { const s = ler(); if (s.acabou) return telaFim(s, s.etapas.every((e, i) => s.real[i] >= segundosDa(e) - 1)); if (s.desde != null) { avancarRelogio(s, s.visto); if (s.i < s.etapas.length) s.base += s.visto - s.desde; s.desde = null; } prepararSom(); abrirPlayer(s); };
+    t.querySelector('#c-descartar').onclick = () => { if (confirm('Descartar o treino em andamento?')) { guardar(null); desenhar(); } };
+  }
+  t.querySelectorAll('[data-plano]').forEach(b => b.onclick = () => detalhe(TODOS_DO_PLANO.find(x => x.chave === b.dataset.plano)));
+  t.querySelectorAll('[data-pronto]').forEach(b => b.onclick = () => detalhe(PRONTOS[b.dataset.pronto]));
+  t.querySelectorAll('[data-meu]').forEach(b => b.onclick = () => detalhe(D.meus.find(x => x.id == b.dataset.meu)));
+  const novo = t.querySelector('#c-novo'); if (novo) novo.onclick = () => editor({ nome: '', blocos: structuredClone(PRONTOS[0].blocos) });
+  t.querySelectorAll('[data-delreg]').forEach(b => b.onclick = () => apagarRegistro(D.regs.find(r => r.id == b.dataset.delreg)).catch(cx.falha));
+  const aj = t.querySelector('#c-ajuste');
+  if (aj) aj.onchange = async () => { try { await salvarConfig({ ajuste_kmh: Number(aj.value) }); cx.aviso('Velocidades ajustadas'); desenhar(); } catch (e) { cx.falha(e); } };
+  const vz = t.querySelector('#c-voz'); if (vz) vz.onchange = () => salvarConfig({ voz: vz.checked }).catch(cx.falha);
+}
+async function salvarConfig(m) {
+  const n = { ajuste_kmh: D.cfg.ajuste_kmh, voz: D.cfg.voz, ...m };
+  await cx.q(cx.sb.from('corrida_config').upsert({ usuario_id: cx.usuarioId, ...n, atualizado_em: new Date().toISOString() }));
+  D.cfg = n;
+}
+
+// o ajuste geral de velocidade vale só para o plano; treinos próprios ficam como foram escritos
+const blocosDe = t => t.chave ? comAjuste(t.blocos, D.cfg.ajuste_kmh) : t.blocos;
+const resumo = t => { const x = totais(expandir(blocosDe(t))); return `${nBR(x.km)} km · ${Math.round(x.seg / 60)} min`; };
+const fita = t => { // desenho do treino: largura = tempo, altura = velocidade
+  const es = expandir(blocosDe(t)); return `<div class="cor-fita" aria-hidden="true">${es.map(e => `<i style="flex:${segundosDa(e)} 0 0;height:${e.t === 'd' ? 22 : Math.max(35, Math.min(100, (e.v - 5) * 17))}%;${e.t === 'd' ? '' : `background:${corDe(t)}`}"></i>`).join('')}</div>`;
+};
+
+function htmlPlano() {
+  const px = proximo(D.regs);
+  const feitos = new Map(D.regs.filter(r => r.plano_chave && r.avancar).map(r => [r.plano_chave, r]));
+  const atual = px ? px.semana : PLANO.length;
+  const linha = t => `<button class="cor-linha ${feitos.has(t.chave) ? 'feito' : ''} ${px?.chave === t.chave ? 'agora' : ''}" data-plano="${t.chave}" style="--c:${corDe(t)}"><span class="cor-marca">${feitos.has(t.chave) ? '✓' : ''}</span><span class="cor-nome"><b>${esc(t.nome)}</b><small>${TIPOS_CORRIDA[t.tipo].nome}</small></span><small class="cor-dir">${resumo(t)}</small></button>`;
+  return `${px ? `<section class="cor-prox" style="--c:${corDe(px)}"><small>Próximo treino · semana ${px.semana} de ${PLANO.length}</small><h2>${esc(px.nome)}</h2><p>${TIPOS_CORRIDA[px.tipo].nome} · ${resumo(px)}</p>${fita(px)}<button data-plano="${px.chave}">Ver e começar</button></section>`
+    : '<section class="cor-prox" style="--c:#a78bfa"><h2>Plano concluído</h2><p>Você completou as 24 semanas até os 15 km.</p></section>'}
+  <div class="cor-prog"><div><b>${feitos.size}</b> de ${TODOS_DO_PLANO.length} treinos</div><i><u style="width:${feitos.size / TODOS_DO_PLANO.length * 100}%"></u></i></div>
+  <p class="cor-nota">3 treinos por semana, com pelo menos um dia de descanso entre eles. Correndo, você deve conseguir falar frases curtas; se não conseguir, baixe a velocidade.</p>
+  ${PLANO.map((s, i) => `${s.fase !== PLANO[i - 1]?.fase ? `<h3 class="cor-fase">${s.fase}</h3>` : ''}<details class="cor-semana" ${s.semana === atual ? 'open' : ''}><summary><b>Semana ${s.semana}</b>${s.recuperacao ? '<em>mais leve</em>' : ''}<small>${s.treinos.filter(t => feitos.has(t.chave)).length}/3 · ${nBR(s.treinos.reduce((a, t) => a + totais(expandir(blocosDe(t))).km, 0))} km</small></summary>${s.treinos.map(linha).join('')}</details>`).join('')}
+  <section class="cor-cx"><label for="c-ajuste">Ajustar as velocidades de corrida do plano</label><select id="c-ajuste">${[-1.5, -1, -0.5, -0.3, 0, 0.3, 0.5, 1, 1.5].map(v => `<option value="${v}" ${Number(D.cfg.ajuste_kmh) === v ? 'selected' : ''}>${v === 0 ? 'Como está no plano' : `${v > 0 ? '+' : '−'}${vel(Math.abs(v))} km/h`}</option>`).join('')}</select>
+  <label class="cor-chk"><input type="checkbox" id="c-voz" ${D.cfg.voz ? 'checked' : ''}> Avisos por voz durante o treino</label></section>
+  <p class="cor-nota">Pare e procure atendimento se sentir dor no peito, tontura ou falta de ar fora do normal. Depois de muito tempo parado, vale fazer uma avaliação médica antes de aumentar a intensidade.</p>`;
+}
+function htmlTreinos() {
+  const cartao = (t, attr) => `<button class="cor-cartao" ${attr} style="--c:${corDe(t)}"><b>${esc(t.nome)}</b><small>${resumo(t)}</small>${fita(t)}</button>`;
+  return `<button id="c-novo" class="cor-novo">Criar treino</button>
+    ${D.meus.map(t => cartao(t, `data-meu="${t.id}"`)).join('')}
+    <h3 class="cor-fase">Prontos, dos seus exemplos</h3>${PRONTOS.map((t, i) => cartao(t, `data-pronto="${i}"`)).join('')}`;
+}
+function htmlHistorico() {
+  const R = D.regs;
+  if (!R.length) return '<p class="cor-vazio">Seus treinos concluídos aparecem aqui, com quilômetros por semana e velocidade média.</p>';
+  const seg = iso => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return d.toLocaleDateString('en-CA'); };
+  const ini = new Date(seg(cx.hojeISO()) + 'T12:00:00');
+  const sem = Array.from({ length: 8 }, (_, i) => { const d = new Date(ini); d.setDate(d.getDate() - 7 * (7 - i)); const k = d.toLocaleDateString('en-CA'); return { k, km: R.filter(r => seg(r.data) === k).reduce((a, r) => a + Number(r.distancia_km), 0) }; });
+  const mx = Math.max(1, ...sem.map(s => s.km));
+  const vm = r => r.corrida_seg > 0 ? r.corrida_km / r.corrida_seg * 3600 : 0;
+  return `<div class="cor-nums"><div><b>${nBR(R.reduce((a, r) => a + Number(r.distancia_km), 0))}</b><small>km no total</small></div><div><b>${nBR(Math.max(...R.map(r => Number(r.distancia_km))))}</b><small>km no maior treino</small></div><div><b>${R.length}</b><small>treinos</small></div></div>
+  <section class="cor-cx"><h2>Km por semana</h2><div class="cor-barras">${sem.map(s => `<div><small>${s.km ? nBR(s.km) : ''}</small><i style="height:${s.km / mx * 100}px"></i><small>${s.k.slice(8)}/${s.k.slice(5, 7)}</small></div>`).join('')}</div></section>
+  ${R.map(r => `<div class="cor-reg"><div><b>${esc(r.nome)}</b><small>${new Date(r.data + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' })} · ${nBR(r.distancia_km, 2)} km · ${relogio(r.duracao_seg)} · correndo a ${vel(vm(r))} km/h${r.esforco ? ` · esforço ${r.esforco}` : ''}${r.completo ? '' : ' · incompleto'}</small>${r.observacao ? `<small>${esc(r.observacao)}</small>` : ''}</div><button data-delreg="${r.id}" aria-label="Excluir registro">Excluir</button></div>`).join('')}`;
+}
+async function apagarRegistro(r) {
+  if (!confirm('Excluir este registro de corrida?')) return;
+  await cx.q(cx.sb.from('corrida_registros').delete().eq('id', r.id));
+  if (r.treino_id) await cx.q(cx.sb.from('treinos').delete().eq('id', r.treino_id));
+  D.regs = D.regs.filter(x => x.id !== r.id); desenhar();
+}
+
+// ---------------- detalhe ----------------
+function detalhe(t) {
+  const blocos = blocosDe(t), x = totais(expandir(blocos)); let n = 0;
+  pintar(`<button class="cor-voltar" id="c-voltar">‹ Voltar</button><section class="cor-capa" style="--c:${corDe(t)}"><small>${TIPOS_CORRIDA[t.tipo || 'meu'].nome}${t.semana ? ` · semana ${t.semana}` : ''}</small><h2>${esc(t.nome)}</h2>${fita(t)}<div class="cor-nums"><div><b>${nBR(x.km)}</b><small>km</small></div><div><b>${Math.round(x.seg / 60)}</b><small>min</small></div><div><b>${nBR(x.corridaKm)}</b><small>km correndo</small></div></div></section>
+    ${blocos.map(b => { const princ = !/aquec/i.test(b.titulo); return `<section class="cor-bloco ${princ ? 'princ' : ''}" style="--c:${corDe(t)}"><header><b>${esc(b.titulo)}</b>${b.vezes > 1 ? `<span>${b.vezes} vezes</span>` : ''}</header>${b.etapas.map(e => `<div class="cor-et ${e.t}"><span>${++n}</span><div><b>${medida(e)}${e.t === 'c' ? ` a ${vel(e.v)} km/h` : ' caminhando'}</b><small>${e.t === 'c' ? `${e.km != null ? `${relogio(segundosDa(e))} · ` : ''}faixa ${vel(e.v - 0.3)} a ${vel(e.v + 0.3)}` : `cerca de ${vel(e.v)} km/h`}</small></div><em>${e.t === 'c' ? 'Corrida' : 'Descanso'}</em></div>`).join('')}</section>`; }).join('')}
+    <button class="cor-ir" id="c-comecar">Começar treino</button>
+    <div class="linha">${t.id ? '<button class="cor-sec" id="c-editar">Editar</button><button class="cor-sec" id="c-excluir">Excluir</button>' : '<button class="cor-sec" id="c-copiar">Copiar e editar</button>'}${t.chave && proximo(D.regs)?.chave === t.chave ? '<button class="cor-sec" id="c-pular">Pular este</button>' : ''}</div>`);
+  const $ = s => cx.tela.querySelector(s);
+  $('#c-voltar').onclick = desenhar;
+  $('#c-comecar').onclick = () => {
+    if (ler() && !confirm('Há outro treino em andamento. Descartar e começar este?')) return;
+    prepararSom();
+    const etapas = expandir(blocos);
+    abrirPlayer({ treino: { nome: t.nome, chave: t.chave || null, cor: corDe(t) }, etapas, i: 0, base: 0, desde: null, real: etapas.map(() => 0), novo: true });
+  };
+  if ($('#c-copiar')) $('#c-copiar').onclick = () => editor({ nome: t.nome + ' (cópia)', blocos: structuredClone(blocos) });
+  if ($('#c-editar')) $('#c-editar').onclick = () => editor(structuredClone(t));
+  if ($('#c-excluir')) $('#c-excluir').onclick = async () => { if (!confirm('Excluir este treino?')) return; try { await cx.q(cx.sb.from('corrida_treinos').delete().eq('id', t.id)); D.meus = D.meus.filter(m => m.id !== t.id); desenhar(); } catch (e) { cx.falha(e); } };
+  if ($('#c-pular')) $('#c-pular').onclick = async () => {
+    if (!confirm('Pular este treino e seguir para o próximo? Ele fica no histórico como não realizado.')) return;
+    try { const [r] = await cx.q(cx.sb.from('corrida_registros').insert({ data: cx.hojeISO(), nome: t.nome, plano_chave: t.chave, completo: false, avancar: true, duracao_seg: 0, observacao: 'Pulado' }).select()); D.regs.unshift(r); desenhar(); } catch (e) { cx.falha(e); }
+  };
+}
+
+// ---------------- editor ----------------
+function editor(t) {
+  const des = () => {
+    pintar(`<button class="cor-voltar" id="e-voltar">‹ Cancelar</button><section class="cor-cx"><label for="e-nome">Nome do treino</label><input id="e-nome" maxlength="80" value="${esc(t.nome)}" placeholder="ex.: Tiros de 500 m"></section>
+    ${t.blocos.map((b, i) => `<section class="cor-cx"><div class="cor-ed-topo"><div><label>Bloco</label><input data-b="${i}" data-k="titulo" maxlength="40" value="${esc(b.titulo)}"></div><div class="cor-vz"><label>Vezes</label><input data-b="${i}" data-k="vezes" inputmode="numeric" value="${b.vezes}"></div></div>
+      ${b.etapas.map((e, j) => `<div class="cor-ed"><select data-b="${i}" data-e="${j}" data-k="t" aria-label="Tipo"><option value="c">Corrida</option><option value="d" ${e.t === 'd' ? 'selected' : ''}>Descanso</option></select><input data-b="${i}" data-e="${j}" data-k="valor" inputmode="decimal" aria-label="Quantidade" value="${e.km != null ? Math.round(e.km * 1000) : e.seg}"><select data-b="${i}" data-e="${j}" data-k="un" aria-label="Unidade"><option value="m">m</option><option value="s" ${e.km == null ? 'selected' : ''}>s</option></select><input data-b="${i}" data-e="${j}" data-k="v" inputmode="decimal" aria-label="Velocidade em km/h" value="${vel(e.v)}"><small>km/h</small><button data-tira="${i}-${j}" aria-label="Remover etapa">×</button></div>`).join('')}
+      <div class="linha"><button class="cor-sec" data-mais="${i}">+ Etapa</button><button class="cor-sec" data-tirab="${i}">Remover bloco</button></div></section>`).join('')}
+    <button class="cor-sec cor-larg" id="e-bloco">+ Bloco</button><button class="cor-ir" id="e-salvar">Salvar treino</button>`);
+    const T = cx.tela, y = f => () => { const p = window.scrollY; f(); des(); window.scrollTo(0, p); };
+    T.querySelector('#e-voltar').onclick = desenhar;
+    T.querySelector('#e-nome').oninput = e => t.nome = e.target.value;
+    T.querySelectorAll('[data-k]').forEach(c => c.onchange = () => {
+      const b = t.blocos[c.dataset.b], k = c.dataset.k, num = Number(c.value.replace(',', '.'));
+      if (c.dataset.e == null) { b[k] = k === 'vezes' ? Math.round(num) : c.value; return; }
+      const e = b.etapas[c.dataset.e];
+      if (k === 't') { e.t = c.value; if (e.t === 'd') { e.v = V_CAMINHADA; T.querySelector(`[data-b="${c.dataset.b}"][data-e="${c.dataset.e}"][data-k="v"]`).value = vel(e.v); } }
+      else if (k === 'v') e.v = num;
+      else { const g = x => T.querySelector(`[data-b="${c.dataset.b}"][data-e="${c.dataset.e}"][data-k="${x}"]`).value, val = Number(g('valor').replace(',', '.')); delete e.km; delete e.seg; if (g('un') === 'm') e.km = val / 1000; else e.seg = Math.round(val); }
+    });
+    T.querySelectorAll('[data-mais]').forEach(b => b.onclick = y(() => t.blocos[b.dataset.mais].etapas.push({ t: 'c', km: 0.4, v: 8 })));
+    T.querySelectorAll('[data-tira]').forEach(b => b.onclick = y(() => { const [i, j] = b.dataset.tira.split('-'); t.blocos[i].etapas.splice(j, 1); }));
+    T.querySelectorAll('[data-tirab]').forEach(b => b.onclick = y(() => t.blocos.splice(b.dataset.tirab, 1)));
+    T.querySelector('#e-bloco').onclick = y(() => t.blocos.push({ titulo: 'Bloco', vezes: 1, etapas: [{ t: 'c', km: 0.4, v: 8 }] }));
+    T.querySelector('#e-salvar').onclick = async ev => {
+      const nome = t.nome.trim(), blocos = t.blocos.filter(b => b.etapas.length), et = blocos.flatMap(b => b.etapas);
+      if (!nome) return cx.aviso('Dê um nome ao treino');
+      if (!et.length) return cx.aviso('Inclua pelo menos uma etapa');
+      if (blocos.some(b => !(b.vezes >= 1 && b.vezes <= 50))) return cx.aviso('As repetições vão de 1 a 50');
+      if (et.some(e => !(e.v >= 1 && e.v <= 25))) return cx.aviso('Confira as velocidades (1 a 25 km/h)');
+      if (et.some(e => !(e.km > 0 && e.km <= 50 || e.seg > 0 && e.seg <= 18000))) return cx.aviso('Confira as distâncias e tempos');
+      ev.target.disabled = true;
+      try {
+        const [r] = await cx.q(t.id ? cx.sb.from('corrida_treinos').update({ nome, blocos }).eq('id', t.id).select() : cx.sb.from('corrida_treinos').insert({ nome, blocos }).select());
+        D.meus = t.id ? D.meus.map(m => m.id === r.id ? r : m) : [...D.meus, r]; sub = 'treinos'; cx.aviso('Treino salvo'); desenhar();
+      } catch (e) { ev.target.disabled = false; cx.falha(e); }
+    };
+  };
+  des();
+}
+
+// ---------------- som, voz e tela acesa ----------------
+let audio = null, trava = null;
+function prepararSom() { // precisa ser chamado dentro de um toque (regra do iPhone)
+  try { if (navigator.audioSession) navigator.audioSession.type = 'transient'; } catch {}
+  try { audio ??= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch {}
+  try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch {}
+}
+function bipe(freq = 880, dur = 0.12) {
+  try { const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime; o.frequency.value = freq; g.gain.setValueAtTime(0.5, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur); o.connect(g).connect(audio.destination); o.start(t); o.stop(t + dur); } catch {}
+}
+function falar(txt) {
+  if (!D.cfg.voz) return;
+  try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(txt); u.lang = 'pt-BR'; const v = speechSynthesis.getVoices().find(x => /pt.BR/i.test(x.lang)); if (v) u.voice = v; speechSynthesis.speak(u); } catch {}
+}
+async function manterTela() { try { trava = await navigator.wakeLock.request('screen'); } catch { trava = null; } }
+
+// ---------------- modo treino ----------------
+function abrirPlayer(s) {
+  document.querySelector('#cor-player')?.remove();
+  const p = document.createElement('div'); p.id = 'cor-player'; p.style.setProperty('--c', s.treino.cor);
+  p.innerHTML = `<header><button id="p-sair">Encerrar</button><span>${esc(s.treino.nome)}</span><span id="p-resta"></span></header>
+    <div class="p-meio"><div id="p-fase"></div><div id="p-vel"></div><div id="p-un"></div><div id="p-tempo"></div><div class="p-barra"><i id="p-bar"></i></div><div id="p-det"></div></div>
+    <div id="p-prox"></div><div class="p-bot"><button id="p-ant">Voltar etapa</button><button id="p-play"></button><button id="p-pro">Pular etapa</button></div><small id="p-tela"></small>`;
+  document.body.append(p); document.body.style.overflow = 'hidden';
+  const $ = i => p.querySelector('#p-' + i);
+  let ultimaEtapa = -1, ultimoSeg = null, fim = false;
+  const passou = () => (s.base + (s.desde != null ? Date.now() - s.desde : 0)) / 1000;
+  const pinta = () => {
+    if (fim) return;
+    avancarRelogio(s, Date.now());
+    if (s.i >= s.etapas.length) return terminar(true);
+    const e = s.etapas[s.i], dur = segundosDa(e), x = passou(), falta = dur - x, seg = Math.ceil(falta), px = s.etapas[s.i + 1];
+    if (s.i !== ultimaEtapa) {
+      if (s.desde != null) { bipe(1320, 0.35); falar(frase(e)); }
+      ultimaEtapa = s.i; ultimoSeg = null; guardar(s);
+      p.classList.toggle('desc', e.t === 'd');
+      $('fase').textContent = `${e.t === 'c' ? 'Corra' : 'Caminhe'}${e.volta ? ` · volta ${e.volta} de ${e.voltas}` : ` · ${e.bloco}`}`;
+      $('vel').textContent = vel(e.v); $('un').textContent = 'km/h na esteira';
+      $('prox').innerHTML = px ? `<small>Depois</small><b>${medida(px)} ${px.t === 'c' ? 'correndo' : 'caminhando'} a ${vel(px.v)} km/h</b>` : '<small>Depois</small><b>Fim do treino</b>';
+    }
+    if (seg !== ultimoSeg) {
+      if (s.desde != null) {
+        if (seg === 10 && dur >= 25 && px) falar(`Em 10 segundos, ${px.t === 'c' ? 'corra' : 'caminhe'} a ${vel(px.v)}`);
+        if (seg <= 3 && seg >= 1 && ultimoSeg != null) bipe();
+        if (seg % 5 === 0) guardar(s);
+      }
+      ultimoSeg = seg;
+      $('tempo').textContent = relogio(falta);
+      $('det').textContent = e.km != null ? `${Math.floor(kmDa(e, x) * 1000)} de ${Math.round(e.km * 1000)} m` : `etapa de ${medida(e)}`;
+      $('resta').textContent = `faltam ${relogio(falta + s.etapas.slice(s.i + 1).reduce((a, z) => a + segundosDa(z), 0))}`;
+    }
+    $('bar').style.width = Math.min(100, x / dur * 100) + '%';
+    $('play').textContent = s.desde != null ? 'Pausar' : s.novo ? 'Começar' : 'Continuar';
+    $('tela').textContent = s.desde == null ? '' : trava && !trava.released ? 'Tela mantida acesa' : 'Mantenha a tela acesa para ouvir os avisos';
+  };
+  const pausar = () => { avancarRelogio(s, Date.now()); if (s.i < s.etapas.length) s.base += Date.now() - s.desde; s.desde = null; guardar(s); try { speechSynthesis.cancel(); trava?.release(); } catch {} pinta(); };
+  const irPara = i => { avancarRelogio(s, Date.now()); if (s.i >= s.etapas.length) return pinta(); s.real[s.i] = i > s.i ? passou() : 0; s.i = i; s.base = 0; s.real[i] = 0; if (s.desde != null) s.desde = Date.now(); guardar(s); pinta(); };
+  $('play').onclick = () => s.desde != null ? pausar() : (ultimaEtapa = -1, iniciarEtapa());
+  function iniciarEtapa() { prepararSom(); s.desde = Date.now(); s.novo = false; pinta(); manterTela().then(pinta); }
+  $('pro').onclick = () => irPara(s.i + 1);
+  $('ant').onclick = () => irPara(passou() > 5 ? s.i : Math.max(0, s.i - 1));
+  $('sair').onclick = () => {
+    if (s.novo) { guardar(null); fechar(); return desenhar(); }
+    if (s.desde != null) pausar();
+    if (!fim && confirm('Encerrar o treino agora? Você ainda poderá salvar o que fez.')) { s.real[s.i] = passou(); terminar(false); }
+  };
+  const volta = () => { if (document.visibilityState === 'visible' && s.desde != null) { audio?.resume?.(); manterTela().then(pinta); } else guardar(s.novo ? null : s); };
+  document.addEventListener('visibilitychange', volta);
+  const tique = setInterval(pinta, 200);
+  function fechar() { fim = true; clearInterval(tique); document.removeEventListener('visibilitychange', volta); try { trava?.release(); } catch {} p.remove(); document.body.style.overflow = ''; }
+  function terminar(tudo) {
+    s.desde = null; s.acabou = true;
+    const completo = s.etapas.every((e, i) => s.real[i] >= segundosDa(e) - 1);
+    guardar(s); fechar();
+    if (tudo) { bipe(1320, 0.6); falar(completo ? 'Treino concluído. Parabéns!' : 'Fim do treino.'); }
+    telaFim(s, completo);
+  }
+  pinta();
+}
+
+// ---------------- fim ----------------
+function telaFim(s, completo) {
+  const x = totais(s.etapas, s.real); let esf = null;
+  pintar(`<section class="cor-capa" style="--c:${s.treino.cor}"><small>${completo ? 'Treino concluído' : 'Treino encerrado antes do fim'}</small><h2>${esc(s.treino.nome)}</h2><div class="cor-nums"><div><b>${nBR(x.km, 2)}</b><small>km</small></div><div><b>${relogio(x.seg)}</b><small>tempo</small></div><div><b>${vel(x.corridaSeg ? x.corridaKm / x.corridaSeg * 3600 : 0)}</b><small>km/h correndo</small></div></div></section>
+    <section class="cor-cx"><h2>Como foi o esforço?</h2><div class="cor-esf">${Array.from({ length: 10 }, (_, i) => `<button data-esf="${i + 1}" aria-pressed="false">${i + 1}</button>`).join('')}</div><small>1 = muito fácil · 5 = moderado · 10 = no limite</small>
+    <label for="f-obs">Observação (opcional)</label><input id="f-obs" maxlength="300" placeholder="ex.: panturrilha pesada">
+    <div id="f-rep" hidden><label for="f-av">Próximo passo no plano</label><select id="f-av"><option value="1">Avançar para o próximo treino</option><option value="0">Repetir este treino</option></select><small id="f-dica"></small></div></section>
+    <button class="cor-ir" id="f-salvar">Salvar treino</button><button class="cor-sec cor-larg" id="f-desc">Descartar</button>`);
+  const $ = q => cx.tela.querySelector(q);
+  const sugere = () => {
+    if (!s.treino.chave) return; const rep = !completo || esf >= 9; $('#f-rep').hidden = false; $('#f-av').value = rep ? '0' : '1';
+    $('#f-dica').textContent = rep ? (completo ? 'Foi pesado: repetir antes de avançar reduz o risco de lesão.' : 'Como não terminou, a sugestão é repetir.') : '';
+  };
+  sugere();
+  cx.tela.querySelectorAll('[data-esf]').forEach(b => b.onclick = () => { esf = Number(b.dataset.esf); cx.tela.querySelectorAll('[data-esf]').forEach(k => k.setAttribute('aria-pressed', k === b)); sugere(); });
+  $('#f-desc').onclick = () => { if (confirm('Descartar este treino sem salvar?')) { guardar(null); desenhar(); } };
+  $('#f-salvar').onclick = async ev => {
+    if (!esf) return cx.aviso('Marque o esforço de 1 a 10');
+    if (x.seg < 1) return cx.aviso('Nenhum tempo registrado: use Descartar');
+    ev.target.disabled = true; let geral = null;
+    try {
+      const peso = await cx.pesoAtual().catch(() => null), kcal = kcalAtivas(Number(peso?.peso_kg ?? peso) || null, x);
+      geral = await cx.q(cx.sb.from('treinos').insert({ data: cx.hojeISO(), tipo: 'corrida', duracao_min: Math.max(0.1, Math.round(x.seg / 6) / 10), distancia_km: Math.round(x.km * 100) / 100, kcal_ativas: kcal, descricao: `${s.treino.nome} (calorias estimadas)` }).select('id').single());
+      const [r] = await cx.q(cx.sb.from('corrida_registros').insert({ data: cx.hojeISO(), nome: s.treino.nome, plano_chave: s.treino.chave, completo, avancar: s.treino.chave ? $('#f-av').value === '1' : true, duracao_seg: Math.round(x.seg), distancia_km: Math.round(x.km * 1000) / 1000, corrida_km: Math.round(x.corridaKm * 1000) / 1000, corrida_seg: Math.round(x.corridaSeg), esforco: esf, observacao: $('#f-obs').value.trim() || null, treino_id: geral.id }).select());
+      D.regs.unshift(r); guardar(null); sub = 'plano'; cx.aviso('Treino salvo'); desenhar();
+    } catch (e) { if (geral) await cx.sb.from('treinos').delete().eq('id', geral.id); ev.target.disabled = false; cx.falha(e); }
+  };
+}
