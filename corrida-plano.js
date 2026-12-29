@@ -135,6 +135,33 @@ export function avancarRelogio(s, agora) {
   return s;
 }
 
+// Muda a velocidade no meio da etapa: o trecho já feito fica guardado com a velocidade antiga e o resto
+// vira uma nova parte (mesmo grupo g). As próximas etapas iguais também passam para a nova velocidade.
+export function mudarVelocidade(s, nova, agora) {
+  avancarRelogio(s, agora);
+  const e = s.etapas[s.i]; if (!e) return s;
+  nova = Math.min(20, Math.max(1, r1(nova))); if (nova === e.v) return s;
+  const x = (s.base + (s.desde != null ? agora - s.desde : 0)) / 1000, v0 = e.v;
+  s.etapas.slice(s.i + 1).forEach(z => { if (z.t === e.t && z.v === v0 && !!z.conv === !!e.conv) z.v = nova; });
+  if (x < 1) { e.v = nova; return s; }
+  if (segundosDa(e) - x < 2) return s; // etapa acabando: vale só para as próximas
+  const g = e.g ?? `g${s.i}-${agora}`, orig = e.orig ?? (e.km != null ? { km: e.km } : { seg: e.seg });
+  const resto = { ...e, v: nova, g, orig, antes: (e.antes || 0) + (e.km != null ? kmDa(e, x) : x) };
+  if (e.km != null) resto.km = e.km - kmDa(e, x); else resto.seg = e.seg - x;
+  const feita = { ...e, seg: x, g, orig }; delete feita.km;
+  s.etapas.splice(s.i, 1, feita, resto); s.real.splice(s.i, 1, x, 0);
+  s.i++; s.base = 0; if (s.desde != null) s.desde = agora;
+  return s;
+}
+// Desfaz as partes de uma etapa (para recomeçá-la inteira). Devolve a posição dela.
+export function juntarPartes(s, i) {
+  const e = s.etapas[i]; if (!e?.g) return i;
+  let a = i, b = i; while (s.etapas[a - 1]?.g === e.g) a--; while (s.etapas[b + 1]?.g === e.g) b++;
+  const { g, orig, antes, km, seg, ...z } = s.etapas[b];
+  s.etapas.splice(a, b - a + 1, { ...z, ...orig }); s.real.splice(a, b - a + 1, 0);
+  return a;
+}
+
 // ---- calendário livre ---- a pessoa marca os dias; os treinos pendentes entram nesses dias, em ordem.
 export const maisDias = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); };
 export const diasEntre = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5);

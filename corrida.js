@@ -1,5 +1,5 @@
 // Corrida: plano, modo treino, treinos próprios e histórico. Fica dentro da aba Treinos.
-import { PLANO, FASES, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio, maisDias, diasEntre, agenda } from './corrida-plano.js?v=202612291230';
+import { PLANO, FASES, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio, maisDias, diasEntre, agenda, mudarVelocidade, juntarPartes } from './corrida-plano.js?v=202612291300';
 
 const GUARDA = 'corridaEmAndamento';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -265,12 +265,16 @@ function abrirPlayer(s) {
   document.querySelector('#cor-player')?.remove();
   const p = document.createElement('div'); p.id = 'cor-player'; p.style.setProperty('--c', s.treino.cor);
   p.innerHTML = `<header><button id="p-sair">Encerrar</button><span>${esc(s.treino.nome)}</span><span id="p-resta"></span></header>
-    <div class="p-meio"><div id="p-fase"></div><div id="p-vel"></div><div id="p-un"></div><div id="p-tempo"></div><div class="p-barra"><i id="p-bar"></i></div><div id="p-det"></div></div>
+    <div class="p-meio"><div id="p-fase"></div><div id="p-vel"></div><div id="p-un">km/h na esteira</div><div class="p-ajuste" role="group" aria-label="Mudar a velocidade">${[-0.5, -0.1, 0.1, 0.5].map(d => `<button data-v="${d}" aria-label="${d < 0 ? 'Diminuir' : 'Aumentar'} ${vel(Math.abs(d))} km/h">${d < 0 ? '−' : '+'}${vel(Math.abs(d))}</button>`).join('')}</div><div id="p-tempo"></div><div class="p-barra"><i id="p-bar"></i></div><div id="p-det"></div></div>
     <div id="p-prox"></div><div class="p-bot"><button id="p-ant">Voltar etapa</button><button id="p-play"></button><button id="p-pro">Pular etapa</button></div><small id="p-tela"></small>`;
   document.body.append(p); document.body.style.overflow = 'hidden';
   const $ = i => p.querySelector('#p-' + i);
   let ultimaEtapa = -1, ultimoSeg = null, fim = false;
   const passou = () => (s.base + (s.desde != null ? Date.now() - s.desde : 0)) / 1000;
+  const textos = (e, px) => {
+    $('vel').textContent = vel(e.v);
+    $('prox').innerHTML = px ? `<small>Depois</small><b>${medida(px)} ${px.t === 'c' ? 'correndo' : 'caminhando'} a ${vel(px.v)} km/h</b>` : '<small>Depois</small><b>Fim do treino</b>';
+  };
   const pinta = () => {
     if (fim) return;
     avancarRelogio(s, Date.now());
@@ -281,8 +285,7 @@ function abrirPlayer(s) {
       ultimaEtapa = s.i; ultimoSeg = null; guardar(s);
       p.classList.toggle('desc', e.t === 'd');
       $('fase').textContent = `${e.t === 'c' ? 'Corra' : 'Caminhe'}${e.volta ? ` · volta ${e.volta} de ${e.voltas}` : ` · ${e.bloco}`}`;
-      $('vel').textContent = vel(e.v); $('un').textContent = 'km/h na esteira';
-      $('prox').innerHTML = px ? `<small>Depois</small><b>${medida(px)} ${px.t === 'c' ? 'correndo' : 'caminhando'} a ${vel(px.v)} km/h</b>` : '<small>Depois</small><b>Fim do treino</b>';
+      textos(e, px);
     }
     if (seg !== ultimoSeg) {
       if (s.desde != null) {
@@ -292,19 +295,29 @@ function abrirPlayer(s) {
       }
       ultimoSeg = seg;
       $('tempo').textContent = relogio(falta);
-      $('det').textContent = e.km != null ? `${Math.floor(kmDa(e, x) * 1000)} de ${Math.round(e.km * 1000)} m` : `etapa de ${medida(e)}`;
+      $('det').textContent = e.km != null ? `${Math.floor(((e.antes || 0) + kmDa(e, x)) * 1000)} de ${Math.round((e.orig?.km ?? e.km) * 1000)} m` : `etapa de ${medida(e.orig ? { seg: e.orig.seg } : e)}`;
       $('resta').textContent = `faltam ${relogio(falta + s.etapas.slice(s.i + 1).reduce((a, z) => a + segundosDa(z), 0))}`;
     }
-    $('bar').style.width = Math.min(100, x / dur * 100) + '%';
+    const tudo = e.orig ? (e.km != null ? ((e.antes || 0) + kmDa(e, x)) / e.orig.km : ((e.antes || 0) + x) / e.orig.seg) : x / dur;
+    $('bar').style.width = Math.min(100, tudo * 100) + '%';
     $('play').textContent = s.desde != null ? 'Pausar' : s.novo ? 'Começar' : 'Continuar';
     $('tela').textContent = s.desde == null ? '' : trava && !trava.released ? 'Tela mantida acesa' : 'Mantenha a tela acesa para ouvir os avisos';
   };
   const pausar = () => { avancarRelogio(s, Date.now()); if (s.i < s.etapas.length) s.base += Date.now() - s.desde; s.desde = null; guardar(s); try { speechSynthesis.cancel(); trava?.release(); } catch {} pinta(); };
-  const irPara = i => { avancarRelogio(s, Date.now()); if (s.i >= s.etapas.length) return pinta(); s.real[s.i] = i > s.i ? passou() : 0; s.i = i; s.base = 0; s.real[i] = 0; if (s.desde != null) s.desde = Date.now(); guardar(s); pinta(); };
+  const irPara = i => { avancarRelogio(s, Date.now()); if (s.i >= s.etapas.length) return pinta(); s.real[s.i] = i > s.i ? passou() : 0; if (i <= s.i) i = juntarPartes(s, i); s.i = i; s.base = 0; s.real[i] = 0; if (s.desde != null) s.desde = Date.now(); ultimaEtapa = -1; guardar(s); pinta(); };
+  // etapa anterior de verdade (não a parte anterior da mesma etapa)
+  const inicio = i => { const g = s.etapas[i]?.g; while (g && s.etapas[i - 1]?.g === g) i--; return i; };
+  p.querySelectorAll('[data-v]').forEach(b => b.onclick = () => {
+    const antes = s.i; avancarRelogio(s, Date.now()); if (s.i !== antes || s.i >= s.etapas.length) return pinta(); // a etapa virou no mesmo instante
+    const e = s.etapas[s.i], nova = Math.round((e.v + Number(b.dataset.v)) * 10) / 10;
+    if (nova > 20 || nova < 1) return cx.aviso('A velocidade vai de 1 a 20 km/h');
+    mudarVelocidade(s, nova, Date.now()); ultimaEtapa = s.i; ultimoSeg = null; guardar(s.novo ? null : s);
+    textos(s.etapas[s.i], s.etapas[s.i + 1]); if (s.etapas[s.i].v !== nova) cx.aviso('Vale a partir da próxima volta'); pinta();
+  });
   $('play').onclick = () => s.desde != null ? pausar() : (ultimaEtapa = -1, iniciarEtapa());
   function iniciarEtapa() { prepararSom(); s.desde = Date.now(); s.novo = false; pinta(); manterTela().then(pinta); }
   $('pro').onclick = () => irPara(s.i + 1);
-  $('ant').onclick = () => irPara(passou() > 5 ? s.i : Math.max(0, s.i - 1));
+  $('ant').onclick = () => { const a = inicio(s.i); irPara(passou() > 5 || a < s.i ? s.i : Math.max(0, a - 1)); };
   $('sair').onclick = () => {
     if (s.novo) { guardar(null); fechar(); return desenhar(); }
     if (s.desde != null) pausar();
