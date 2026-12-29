@@ -1,5 +1,5 @@
 // Corrida: plano, modo treino, treinos próprios e histórico. Fica dentro da aba Treinos.
-import { PLANO, FASES, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio, maisDias, diasEntre, agenda } from './corrida-plano.js?v=202612291220';
+import { PLANO, FASES, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio, maisDias, diasEntre, agenda } from './corrida-plano.js?v=202612291230';
 
 const GUARDA = 'corridaEmAndamento';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -247,7 +247,7 @@ function editor(t) {
 // ---------------- som, voz e tela acesa ----------------
 let audio = null, trava = null;
 function prepararSom() { // precisa ser chamado dentro de um toque (regra do iPhone)
-  try { if (navigator.audioSession) navigator.audioSession.type = 'transient'; } catch {}
+  try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch {}
   try { audio ??= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch {}
   try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch {}
 }
