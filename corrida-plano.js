@@ -125,6 +125,12 @@ export function corrigirDistancia(t, km) {
   const corridaKm = anda > 0.05 && resto >= 0 ? t.corridaKm : t.km > 0 ? t.corridaKm * km / t.km : 0;
   return { ...t, km, corridaKm };
 }
+// Troca a distância calculada pela que a esteira mostrou. Se for menor, o que falta sai primeiro da caminhada
+// (descanso parado); se for maior, corrida e caminhada crescem na mesma proporção.
+export function comDistancia(t, km) {
+  if (!(km > 0)) return t;
+  return { ...t, km, corridaKm: km > t.km && t.km > 0 ? t.corridaKm * km / t.km : Math.min(t.corridaKm, km) };
+}
 export function proximo(registros) {
   const feitos = new Set(registros.filter(r => r.plano_chave && r.avancar).map(r => r.plano_chave));
   return TODOS_DO_PLANO.find(t => !feitos.has(t.chave)) || null;
