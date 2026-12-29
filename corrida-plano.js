@@ -162,6 +162,15 @@ export function juntarPartes(s, i) {
   return a;
 }
 
+// Momentos (em segundos a partir de agora) em que cada próxima etapa começa. O último item (e: null) é o fim.
+export function proximasTrocas(s, agora) {
+  if (s.desde == null || s.i >= s.etapas.length) return [];
+  let t = segundosDa(s.etapas[s.i]) - (s.base + agora - s.desde) / 1000; const l = [];
+  for (let i = s.i + 1; i < s.etapas.length; i++) { l.push({ s: t, e: s.etapas[i], depois: s.etapas[i + 1] ?? null }); t += segundosDa(s.etapas[i]); }
+  l.push({ s: t, e: null, depois: null });
+  return l;
+}
+
 // ---- calendário livre ---- a pessoa marca os dias; os treinos pendentes entram nesses dias, em ordem.
 export const maisDias = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); };
 export const diasEntre = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5);

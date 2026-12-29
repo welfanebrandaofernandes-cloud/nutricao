@@ -1,5 +1,5 @@
 // Corrida: plano, modo treino, treinos próprios e histórico. Fica dentro da aba Treinos.
-import { PLANO, FASES, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio, maisDias, diasEntre, agenda, mudarVelocidade, juntarPartes } from './corrida-plano.js?v=202612291300';
+import { PLANO, FASES, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio, maisDias, diasEntre, agenda, mudarVelocidade, juntarPartes, proximasTrocas } from './corrida-plano.js?v=202612291330';
 
 const GUARDA = 'corridaEmAndamento';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -27,6 +27,7 @@ export async function telaCorrida(contexto) {
     q(sb.from('corrida_config').select('*')), q(sb.from('corrida_treinos').select('*').order('criado_em')),
     q(sb.from('corrida_registros').select('*').order('data', { ascending: false }).order('criado_em', { ascending: false }).limit(1000)), lerGarmin().catch(e => (console.error(e), []))]);
   D = { cfg: { ajuste_kmh: 0, voz: true, datas: [], ...cfg[0] }, meus, regs, garmin };
+  await verInscricao().catch(e => console.error(e));
   desenhar();
   // Treino recente ainda sem os dados do relógio: busca sozinho, no máximo a cada 10 min.
   const limite = new Date(Date.now() - 2 * 864e5).toLocaleDateString('en-CA');
@@ -65,20 +66,22 @@ function desenhar() {
   const abas = [['plano', 'Plano'], ['treinos', 'Meus treinos'], ['historico', 'Histórico']];
   const pend = ler();
   pintar(`<div class="cor-abas" role="tablist">${abas.map(([k, n]) => `<button role="tab" aria-selected="${k === sub}" data-sub="${k}">${n}</button>`).join('')}</div>
-    ${pend ? `<div class="cor-pend"><b>Treino em andamento</b><span>${esc(pend.treino.nome)}</span><div class="linha"><button id="c-retomar">Retomar</button><button id="c-descartar" class="cor-sec">Descartar</button></div></div>` : ''}
+    ${pend ? `<div class="cor-pend"><b>Treino em andamento</b><span>${esc(pend.treino.nome)}</span><div class="linha"><button id="c-retomar">${pend.desde != null ? 'Continuar contando' : 'Retomar'}</button>${pend.desde != null ? '<button id="c-ponto" class="cor-sec">Voltar ao ponto em que saí</button>' : ''}<button id="c-descartar" class="cor-sec">Descartar</button></div></div>` : ''}
     ${{ plano: htmlPlano, treinos: htmlTreinos, historico: htmlHistorico }[sub]()}`);
   const t = cx.tela;
   t.querySelectorAll('[data-sub]').forEach(b => b.onclick = () => { sub = b.dataset.sub; desenhar(); });
   if (pend) {
-    t.querySelector('#c-retomar').onclick = () => { const s = ler(); if (s.acabou) return telaFim(s, s.etapas.every((e, i) => s.real[i] >= segundosDa(e) - 1)); if (s.desde != null) { avancarRelogio(s, s.visto); if (s.i < s.etapas.length) s.base += s.visto - s.desde; s.desde = null; } prepararSom(); abrirPlayer(s); };
-    t.querySelector('#c-descartar').onclick = () => { if (confirm('Descartar o treino em andamento?')) { guardar(null); desenhar(); } };
+    const abrir = parar => { const s = ler(); if (!s) return desenhar(); if (s.acabou) return telaFim(s, s.etapas.every((e, i) => s.real[i] >= segundosDa(e) - 1)); if (parar && s.desde != null) { avancarRelogio(s, s.visto); if (s.i < s.etapas.length) s.base += s.visto - s.desde; s.desde = null; avisar(null); } prepararSom(); abrirPlayer(s); };
+    t.querySelector('#c-retomar').onclick = () => abrir(false);
+    if (t.querySelector('#c-ponto')) t.querySelector('#c-ponto').onclick = () => abrir(true);
+    t.querySelector('#c-descartar').onclick = () => { if (confirm('Descartar o treino em andamento?')) { guardar(null); haAvisos = true; avisar(null); desenhar(); } };
   }
   t.querySelectorAll('[data-plano]').forEach(b => b.onclick = () => detalhe(TODOS_DO_PLANO.find(x => x.chave === b.dataset.plano)));
   t.querySelectorAll('[data-pronto]').forEach(b => b.onclick = () => detalhe(PRONTOS[b.dataset.pronto]));
   t.querySelectorAll('[data-meu]').forEach(b => b.onclick = () => detalhe(D.meus.find(x => x.id == b.dataset.meu)));
   const novo = t.querySelector('#c-novo'); if (novo) novo.onclick = () => editor({ nome: '', blocos: structuredClone(PRONTOS[0].blocos) });
   t.querySelectorAll('[data-delreg]').forEach(b => b.onclick = () => apagarRegistro(D.regs.find(r => r.id == b.dataset.delreg)).catch(cx.falha));
-  ligarCalendario(t);
+  ligarCalendario(t); ligarAvisos(() => { const y = window.scrollY; desenhar(); window.scrollTo(0, y); });
   const aj = t.querySelector('#c-ajuste');
   if (aj) aj.onchange = async () => { try { await salvarConfig({ ajuste_kmh: Number(aj.value) }); cx.aviso('Velocidades ajustadas'); desenhar(); } catch (e) { cx.falha(e); } };
   const gs = t.querySelector('#c-garmin'); if (gs) gs.onclick = () => { gs.disabled = true; gs.textContent = 'Sincronizando…'; sincronizar(30); };
@@ -137,6 +140,7 @@ function htmlPlano() {
   <div class="cor-prog"><div><b>${feitos.size}</b> de ${TODOS_DO_PLANO.length} treinos</div><i><u style="width:${feitos.size / TODOS_DO_PLANO.length * 100}%"></u></i></div>
   <p class="cor-nota">Cada semana do plano tem 3 treinos: qualidade, leve e longo. Se suas folgas forem poucas, ela pode levar mais de 7 dias, sem problema.</p>
   ${PLANO.map((s, i) => `${s.fase !== PLANO[i - 1]?.fase ? `<h3 class="cor-fase">${s.fase}</h3><p class="cor-nota" style="margin-top:0">${FASES[s.fase]}</p>` : ''}<details class="cor-cal ${s.semana === nAtual ? 'esta' : ''}" ${s.semana === nAtual || s.semana === nAtual + 1 ? 'open' : ''}><summary><span><b>Semana ${s.semana}</b><small>Total: ${nBR(s.treinos.reduce((a, t) => a + totais(expandir(blocosDe(t))).km, 0))} km</small></span>${s.recuperacao ? '<em>Mais leve</em>' : ''}</summary><div class="cor-tres">${s.treinos.map(cartao).join('')}</div></details>`).join('')}
+  ${htmlAvisos()}
   <section class="cor-cx"><label for="c-ajuste">Ajustar as velocidades de corrida do plano</label><select id="c-ajuste">${[-1.5, -1, -0.5, -0.3, 0, 0.3, 0.5, 1, 1.5].map(v => `<option value="${v}" ${Number(D.cfg.ajuste_kmh) === v ? 'selected' : ''}>${v === 0 ? 'Como está no plano' : `${v > 0 ? '+' : '−'}${vel(Math.abs(v))} km/h`}</option>`).join('')}</select>
   <label class="cor-chk"><input type="checkbox" id="c-voz" ${D.cfg.voz ? 'checked' : ''}> Avisos por voz durante o treino</label></section>
   <p class="cor-nota">Pare e procure atendimento se sentir dor no peito, tontura ou falta de ar fora do normal. Depois de muito tempo parado, vale fazer uma avaliação médica antes de aumentar a intensidade.</p>`;
@@ -185,10 +189,11 @@ function detalhe(t) {
   pintar(`<button class="cor-voltar" id="c-voltar">‹ Voltar</button><section class="cor-capa" style="--c:${corDe(t)}"><small>${TIPOS_CORRIDA[t.tipo || 'meu'].nome}${t.semana ? ` · semana ${t.semana}${dataDe(t) ? ` · ${quando(dataDe(t))}` : ''}` : ''}</small><h2>${esc(t.nome)}</h2>${fita(t)}<div class="cor-nums"><div><b>${nBR(x.km)}</b><small>km</small></div><div><b>${Math.round(x.seg / 60)}</b><small>min</small></div><div><b>${nBR(x.corridaKm)}</b><small>km correndo</small></div></div></section>
     ${t.obj ? `<section class="cor-cx cor-did"><h2>Para que serve</h2><p>${esc(t.obj)}</p><h2>Como fazer</h2><p>${esc(t.como)}</p><h2>Esforço esperado</h2><p>${t.esf} de 10</p></section>` : ''}
     ${blocos.map(b => { const princ = !/aquec/i.test(b.titulo); return `<section class="cor-bloco ${princ ? 'princ' : ''}" style="--c:${corDe(t)}"><header><b>${esc(b.titulo)}</b>${b.vezes > 1 ? `<span>${b.vezes} vezes</span>` : ''}</header>${b.etapas.map(e => `<div class="cor-et ${e.t}"><span>${++n}</span><div><b>${medida(e)}${e.conv ? ' em ritmo de conversa' : e.t === 'c' ? ` a ${vel(e.v)} km/h` : ' caminhando'}</b><small>${e.conv ? `${e.km != null ? `${relogio(segundosDa(e))} · ` : ''}até ${vel(e.v)} km/h, ou mais lento` : e.t === 'c' ? `${e.km != null ? `${relogio(segundosDa(e))} · ` : ''}faixa ${vel(e.v - 0.3)} a ${vel(e.v + 0.3)}` : `cerca de ${vel(e.v)} km/h`}</small></div><em>${e.t === 'c' ? 'Corrida' : 'Descanso'}</em></div>`).join('')}</section>`; }).join('')}
+    ${inscrito ? '' : htmlAvisos()}
     <button class="cor-ir" id="c-comecar">Começar treino</button>
     <div class="linha">${t.id ? '<button class="cor-sec" id="c-editar">Editar</button><button class="cor-sec" id="c-excluir">Excluir</button>' : '<button class="cor-sec" id="c-copiar">Copiar e editar</button>'}${t.chave && proximo(D.regs)?.chave === t.chave ? '<button class="cor-sec" id="c-pular">Pular este</button>' : ''}</div>`);
   const $ = s => cx.tela.querySelector(s);
-  $('#c-voltar').onclick = desenhar;
+  $('#c-voltar').onclick = desenhar; ligarAvisos(() => detalhe(t));
   $('#c-comecar').onclick = () => {
     if (ler() && !confirm('Há outro treino em andamento. Descartar e começar este?')) return;
     prepararSom();
@@ -244,10 +249,68 @@ function editor(t) {
   des();
 }
 
+// ---------------- avisos com o app fora da tela (notificações) ----------------
+const temPush = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+let inscrito = false;
+async function verInscricao() {
+  if (!temPush() || Notification.permission !== 'granted') return inscrito = false;
+  const reg = await navigator.serviceWorker.getRegistration('./'), i = await reg?.pushManager.getSubscription();
+  if (!i) return inscrito = false;
+  return inscrito = (await cx.q(cx.sb.from('corrida_push_inscricoes').select('endpoint').eq('endpoint', i.endpoint))).length > 0;
+}
+const funcao = async acao => { const { data, error } = await cx.sb.functions.invoke('corrida-avisos', { body: { acao } }); if (error) throw new Error('não consegui falar com o servidor de avisos'); return data; };
+async function ativarAvisos() {
+  if (!temPush()) return cx.aviso('Abra pelo ícone na Tela de Início para ativar os avisos');
+  if (await Notification.requestPermission() !== 'granted') return cx.aviso('Libere em Ajustes › Notificações › Nutrição');
+  await navigator.serviceWorker.register('./sw.js');
+  const reg = await navigator.serviceWorker.ready, { chave } = await funcao('chave');
+  const bytes = Uint8Array.from(atob(chave.replace(/-/g, '+').replace(/_/g, '/')), x => x.charCodeAt(0));
+  let i = await reg.pushManager.getSubscription();
+  i ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
+  const { endpoint, keys } = i.toJSON();
+  await cx.q(cx.sb.from('corrida_push_inscricoes').upsert({ usuario_id: cx.usuarioId, endpoint, p256dh: keys.p256dh, auth: keys.auth }));
+  inscrito = true; cx.aviso('Avisos ativados');
+}
+let filaAvisos = Promise.resolve(), esperaAvisos = null, haAvisos = false;
+const mandar = lista => filaAvisos = filaAvisos.then(async () => { await cx.q(cx.sb.rpc('corrida_agendar_avisos', { p_avisos: lista })); if (lista.length) await funcao('disparar'); }).catch(e => console.error('avisos', e));
+// Refaz a lista de avisos do treino. Sem treino correndo, apaga os que faltavam.
+function avisar(s, ms = 0) {
+  if (!inscrito) return;
+  clearTimeout(esperaAvisos);
+  esperaAvisos = setTimeout(() => {
+    const lista = s ? proximasTrocas(s, Date.now()).filter(x => x.s > 4).slice(0, 400).map(x => ({ s: Math.round((x.s - 3) * 10) / 10, // 3 s antes, para compensar a entrega
+      t: x.e ? `${x.e.t === 'c' ? 'Corra' : 'Caminhe'} ${medida(x.e)} a ${vel(x.e.v)} km/h` : 'Treino concluído', c: x.e ? `${x.e.volta ? `Volta ${x.e.volta} de ${x.e.voltas}. ` : ''}${x.depois ? `Depois: ${x.depois.t === 'c' ? 'corra' : 'caminhe'} ${medida(x.depois)} a ${vel(x.depois.v)}` : 'Última etapa'}` : 'Abra o app para salvar.' })) : [];
+    if (!lista.length && !haAvisos) return;
+    haAvisos = lista.length > 0; mandar(lista);
+  }, ms);
+}
+const htmlAvisos = () => `<section class="cor-cx"><h2>Usar com a tela bloqueada ou outro app</h2>
+  ${inscrito ? '<p class="cor-nota" style="margin-top:0">Notificações ativas: a cada troca de etapa você recebe um aviso, mesmo com YouTube ou Spotify na frente.</p><button class="cor-sec cor-larg" id="a-teste">Testar em 10 segundos</button>' : '<p class="cor-nota" style="margin-top:0">Receba uma notificação a cada troca de etapa, mesmo com YouTube ou Spotify na frente.</p><button class="cor-novo" id="a-ativar" style="margin:0">Ativar notificações</button>'}
+  <label class="cor-chk"><input type="checkbox" id="a-bloq" ${controles() ? 'checked' : ''}> Botões de pausar e pular na tela bloqueada</label><small>Esta opção pausa a música de outros apps. Deixe desligada para usar Spotify ou YouTube.</small></section>`;
+function ligarAvisos(redesenha) {
+  const $ = s => cx.tela.querySelector(s);
+  if ($('#a-ativar')) $('#a-ativar').onclick = async ev => { ev.target.disabled = true; try { await ativarAvisos(); } catch (e) { cx.falha(e); } redesenha(); };
+  if ($('#a-teste')) $('#a-teste').onclick = async ev => { ev.target.disabled = true; await mandar([{ s: 10, t: 'Teste da corrida', c: 'Os avisos estão funcionando.' }]); cx.aviso('Bloqueie a tela agora e espere 10 s'); };
+  if ($('#a-bloq')) $('#a-bloq').onchange = ev => { try { localStorage.setItem('corridaControles', ev.target.checked ? '1' : ''); } catch {} };
+}
+
+// ---------------- botões na tela bloqueada (opcional) ----------------
+// Um áudio silencioso em repetição faz o iPhone tratar o treino como um player: mantém o app contando e mostra os botões.
+const controles = () => { try { return localStorage.getItem('corridaControles') === '1'; } catch { return false; } };
+let mudo = null;
+function audioMudo() {
+  if (mudo) return mudo;
+  const n = 8000 * 10, b = new DataView(new ArrayBuffer(44 + n)), w = (p, t) => [...t].forEach((x, i) => b.setUint8(p + i, x.charCodeAt(0)));
+  w(0, 'RIFF'); b.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, 8000, true); b.setUint32(28, 8000, true); b.setUint16(32, 1, true); b.setUint16(34, 8, true); w(36, 'data'); b.setUint32(40, n, true);
+  for (let i = 0; i < n; i++) b.setUint8(44 + i, 128);
+  mudo = new Audio(URL.createObjectURL(new Blob([b], { type: 'audio/wav' }))); mudo.loop = true; return mudo;
+}
+
 // ---------------- som, voz e tela acesa ----------------
 let audio = null, trava = null;
 function prepararSom() { // precisa ser chamado dentro de um toque (regra do iPhone)
-  try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch {}
+  try { if (navigator.audioSession) navigator.audioSession.type = controles() ? 'playback' : 'ambient'; } catch {}
+  if (controles()) audioMudo().play().catch(() => {});
   try { audio ??= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch {}
   try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch {}
 }
@@ -285,7 +348,7 @@ function abrirPlayer(s) {
       ultimaEtapa = s.i; ultimoSeg = null; guardar(s);
       p.classList.toggle('desc', e.t === 'd');
       $('fase').textContent = `${e.t === 'c' ? 'Corra' : 'Caminhe'}${e.volta ? ` · volta ${e.volta} de ${e.voltas}` : ` · ${e.bloco}`}`;
-      textos(e, px);
+      textos(e, px); midia();
     }
     if (seg !== ultimoSeg) {
       if (s.desde != null) {
@@ -303,19 +366,19 @@ function abrirPlayer(s) {
     $('play').textContent = s.desde != null ? 'Pausar' : s.novo ? 'Começar' : 'Continuar';
     $('tela').textContent = s.desde == null ? '' : trava && !trava.released ? 'Tela mantida acesa' : 'Mantenha a tela acesa para ouvir os avisos';
   };
-  const pausar = () => { avancarRelogio(s, Date.now()); if (s.i < s.etapas.length) s.base += Date.now() - s.desde; s.desde = null; guardar(s); try { speechSynthesis.cancel(); trava?.release(); } catch {} pinta(); };
-  const irPara = i => { avancarRelogio(s, Date.now()); if (s.i >= s.etapas.length) return pinta(); s.real[s.i] = i > s.i ? passou() : 0; if (i <= s.i) i = juntarPartes(s, i); s.i = i; s.base = 0; s.real[i] = 0; if (s.desde != null) s.desde = Date.now(); ultimaEtapa = -1; guardar(s); pinta(); };
+  const pausar = () => { avancarRelogio(s, Date.now()); if (s.i < s.etapas.length) s.base += Date.now() - s.desde; s.desde = null; guardar(s); avisar(null); try { speechSynthesis.cancel(); trava?.release(); mudo?.pause(); } catch {} pinta(); };
+  const irPara = i => { avancarRelogio(s, Date.now()); if (s.i >= s.etapas.length) return pinta(); s.real[s.i] = i > s.i ? passou() : 0; if (i <= s.i) i = juntarPartes(s, i); s.i = i; s.base = 0; s.real[i] = 0; if (s.desde != null) s.desde = Date.now(); ultimaEtapa = -1; guardar(s); pinta(); if (!fim && s.desde != null) avisar(s, 800); };
   // etapa anterior de verdade (não a parte anterior da mesma etapa)
   const inicio = i => { const g = s.etapas[i]?.g; while (g && s.etapas[i - 1]?.g === g) i--; return i; };
   p.querySelectorAll('[data-v]').forEach(b => b.onclick = () => {
     const antes = s.i; avancarRelogio(s, Date.now()); if (s.i !== antes || s.i >= s.etapas.length) return pinta(); // a etapa virou no mesmo instante
     const e = s.etapas[s.i], nova = Math.round((e.v + Number(b.dataset.v)) * 10) / 10;
     if (nova > 20 || nova < 1) return cx.aviso('A velocidade vai de 1 a 20 km/h');
-    mudarVelocidade(s, nova, Date.now()); ultimaEtapa = s.i; ultimoSeg = null; guardar(s.novo ? null : s);
+    mudarVelocidade(s, nova, Date.now()); ultimaEtapa = s.i; ultimoSeg = null; guardar(s.novo ? null : s); if (s.desde != null) avisar(s, 1200);
     textos(s.etapas[s.i], s.etapas[s.i + 1]); if (s.etapas[s.i].v !== nova) cx.aviso('Vale a partir da próxima volta'); pinta();
   });
   $('play').onclick = () => s.desde != null ? pausar() : (ultimaEtapa = -1, iniciarEtapa());
-  function iniciarEtapa() { prepararSom(); s.desde = Date.now(); s.novo = false; pinta(); manterTela().then(pinta); }
+  function iniciarEtapa() { prepararSom(); s.desde = Date.now(); s.novo = false; pinta(); avisar(s); manterTela().then(pinta); }
   $('pro').onclick = () => irPara(s.i + 1);
   $('ant').onclick = () => { const a = inicio(s.i); irPara(passou() > 5 || a < s.i ? s.i : Math.max(0, a - 1)); };
   $('sair').onclick = () => {
@@ -325,15 +388,26 @@ function abrirPlayer(s) {
   };
   const volta = () => { if (document.visibilityState === 'visible' && s.desde != null) { audio?.resume?.(); manterTela().then(pinta); } else guardar(s.novo ? null : s); };
   document.addEventListener('visibilitychange', volta);
+  const midia = () => { // texto e andamento na tela bloqueada
+    if (!controles() || !('mediaSession' in navigator) || fim) return;
+    try {
+      const e = s.etapas[s.i], m = navigator.mediaSession; if (!e) return;
+      m.metadata = new MediaMetadata({ title: `${e.t === 'c' ? 'Corra' : 'Caminhe'} a ${vel(e.v)} km/h`, artist: `${medida(e.orig ?? e)}${e.volta ? ` · volta ${e.volta} de ${e.voltas}` : ''}`, album: s.treino.nome, artwork: [{ src: new URL('icone-512.png', location.href).href, sizes: '512x512', type: 'image/png' }] });
+      m.playbackState = s.desde != null ? 'playing' : 'paused';
+      const d = segundosDa(e); m.setPositionState?.({ duration: d, position: Math.min(d, passou()), playbackRate: 1 });
+    } catch {}
+  };
+  if (controles() && 'mediaSession' in navigator) for (const [k, f] of [['play', () => { if (s.desde == null) $('play').click(); }], ['pause', () => { if (s.desde != null) $('play').click(); }], ['nexttrack', () => $('pro').click()], ['previoustrack', () => $('ant').click()]]) try { navigator.mediaSession.setActionHandler(k, () => { f(); midia(); }); } catch {}
   const tique = setInterval(pinta, 200);
-  function fechar() { fim = true; clearInterval(tique); document.removeEventListener('visibilitychange', volta); try { trava?.release(); } catch {} p.remove(); document.body.style.overflow = ''; }
+  function fechar() { fim = true; clearInterval(tique); document.removeEventListener('visibilitychange', volta); try { trava?.release(); mudo?.pause(); if ('mediaSession' in navigator) { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } } catch {} p.remove(); document.body.style.overflow = ''; }
   function terminar(tudo) {
-    s.desde = null; s.acabou = true;
+    s.desde = null; s.acabou = true; avisar(null);
     const completo = s.etapas.every((e, i) => s.real[i] >= segundosDa(e) - 1);
     guardar(s); fechar();
     if (tudo) { bipe(1320, 0.6); falar(completo ? 'Treino concluído. Parabéns!' : 'Fim do treino.'); }
     telaFim(s, completo);
   }
+  if (s.desde != null) { avisar(s); manterTela().then(pinta); }
   pinta();
 }
 
