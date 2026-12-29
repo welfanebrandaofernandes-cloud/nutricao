@@ -116,3 +116,4 @@ body.modo-tg main{padding-bottom:0}
 .p-bot{display:grid;grid-template-columns:1fr 1.5fr 1fr;gap:8px}.p-bot button{background:rgba(255,255,255,.14);min-height:68px;padding:6px}.p-bot #p-play{background:#fff;color:#12161f;font-size:20px}#p-tela{min-height:18px;margin-top:8px;font-size:13px}
 .cor button:focus-visible,#cor-player button:focus-visible{outline:3px solid #facc15;outline-offset:2px}
 .cor .cor-rel{color:#7dd3fc}
+.cor-prox .cor-obj{margin-top:8px;font-size:15px;color:var(--t)}.cor-did h2{font-size:14px;color:var(--m);margin:0 0 2px;font-weight:600}.cor-did p{margin:0 0 12px;line-height:1.45}.cor-did p:last-child{margin:0}
