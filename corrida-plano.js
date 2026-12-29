@@ -118,6 +118,13 @@ export function totais(etapas, real = null) {
   etapas.forEach((e, i) => { const s = real ? (real[i] || 0) : segundosDa(e), d = kmDa(e, s); seg += s; dist += d; if (e.t === 'c') { cseg += s; ckm += d; } });
   return { seg, km: dist, corridaSeg: cseg, corridaKm: ckm };
 }
+// Ajusta os totais à distância do visor da esteira. A diferença vem das trocas de velocidade e paradas,
+// então sai da caminhada; a parte corrida só muda se não houver caminhada suficiente.
+export function corrigirDistancia(t, km) {
+  const anda = t.km - t.corridaKm, resto = km - t.corridaKm;
+  const corridaKm = anda > 0.05 && resto >= 0 ? t.corridaKm : t.km > 0 ? t.corridaKm * km / t.km : 0;
+  return { ...t, km, corridaKm };
+}
 export function proximo(registros) {
   const feitos = new Set(registros.filter(r => r.plano_chave && r.avancar).map(r => r.plano_chave));
   return TODOS_DO_PLANO.find(t => !feitos.has(t.chave)) || null;

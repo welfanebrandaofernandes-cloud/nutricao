@@ -125,3 +125,4 @@ body.modo-tg main{padding-bottom:0}
 .cor-alerta{background:#3a3115;color:#fde68a;border-radius:12px;padding:10px 12px;font-size:14px;line-height:1.4;margin:10px 0 0}
 .p-ajuste{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0 4px}.p-ajuste button{background:rgba(255,255,255,.16);color:#fff;font-size:20px;min-height:56px;padding:0;touch-action:manipulation}
 @media(max-height:700px){#p-vel{line-height:1.1}.p-ajuste{margin:6px 0 0}.p-ajuste button{min-height:48px}.p-bot button{min-height:56px}}
+.cor-acoes{display:flex;flex-direction:column;flex:none}.cor-acoes button:first-child:not(:last-child){color:#7dd3fc}

@@ -1,6 +1,6 @@
 // Corrida: plano, modo treino, treinos próprios e histórico. Fica dentro da aba Treinos.
-import { PLANO, FASES, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio, maisDias, diasEntre, agenda, mudarVelocidade, juntarPartes, proximasTrocas } from './corrida-plano.js?v=202612291400';
-import { manterTela, telaAcesa } from './tela-acesa.js?v=202612291400';
+import { PLANO, FASES, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio, maisDias, diasEntre, agenda, mudarVelocidade, juntarPartes, proximasTrocas, corrigirDistancia } from './corrida-plano.js?v=202612291530';
+import { manterTela, telaAcesa } from './tela-acesa.js?v=202612291530';
 
 const GUARDA = 'corridaEmAndamento';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -81,6 +81,7 @@ function desenhar() {
   t.querySelectorAll('[data-pronto]').forEach(b => b.onclick = () => detalhe(PRONTOS[b.dataset.pronto]));
   t.querySelectorAll('[data-meu]').forEach(b => b.onclick = () => detalhe(D.meus.find(x => x.id == b.dataset.meu)));
   const novo = t.querySelector('#c-novo'); if (novo) novo.onclick = () => editor({ nome: '', blocos: structuredClone(PRONTOS[0].blocos) });
+  t.querySelectorAll('[data-kmreg]').forEach(b => b.onclick = () => corrigirRegistro(D.regs.find(r => r.id == b.dataset.kmreg)).catch(cx.falha));
   t.querySelectorAll('[data-delreg]').forEach(b => b.onclick = () => apagarRegistro(D.regs.find(r => r.id == b.dataset.delreg)).catch(cx.falha));
   ligarCalendario(t); ligarAvisos(() => { const y = window.scrollY; desenhar(); window.scrollTo(0, y); });
   const aj = t.querySelector('#c-ajuste');
@@ -175,7 +176,17 @@ function htmlHistorico() {
   const vm = r => r.corrida_seg > 0 ? r.corrida_km / r.corrida_seg * 3600 : 0;
   return `${garmin}<div class="cor-nums"><div><b>${nBR(R.reduce((a, r) => a + Number(r.distancia_km), 0))}</b><small>km no total</small></div><div><b>${nBR(Math.max(...R.map(r => Number(r.distancia_km))))}</b><small>km no maior treino</small></div><div><b>${R.length}</b><small>treinos</small></div></div>
   <section class="cor-cx"><h2>Km por semana</h2><div class="cor-barras">${sem.map(s => `<div><small>${s.km ? nBR(s.km) : ''}</small><i style="height:${s.km / mx * 100}px"></i><small>${s.k.slice(8)}/${s.k.slice(5, 7)}</small></div>`).join('')}</div></section>
-  ${R.map(r => `<div class="cor-reg"><div><b>${esc(r.nome)}</b><small>${new Date(r.data + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' })} · ${nBR(r.distancia_km, 2)} km · ${relogio(r.duracao_seg)} · correndo a ${vel(vm(r))} km/h${r.esforco ? ` · esforço ${r.esforco}` : ''}${r.completo ? '' : ' · incompleto'}</small>${m.has(r.id) ? `<small class="cor-rel">Garmin: ${txtGarmin(m.get(r.id))}</small>` : ''}${r.observacao ? `<small>${esc(r.observacao)}</small>` : ''}</div><button data-delreg="${r.id}" aria-label="Excluir registro">Excluir</button></div>`).join('')}${so}`;
+  ${R.map(r => `<div class="cor-reg"><div><b>${esc(r.nome)}</b><small>${new Date(r.data + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' })} · ${nBR(r.distancia_km, 2)} km · ${relogio(r.duracao_seg)} · correndo a ${vel(vm(r))} km/h${r.esforco ? ` · esforço ${r.esforco}` : ''}${r.completo ? '' : ' · incompleto'}</small>${m.has(r.id) ? `<small class="cor-rel">Garmin: ${txtGarmin(m.get(r.id))}</small>` : ''}${r.observacao ? `<small>${esc(r.observacao)}</small>` : ''}</div><span class="cor-acoes">${r.duracao_seg ? `<button data-kmreg="${r.id}">Corrigir km</button>` : ''}<button data-delreg="${r.id}" aria-label="Excluir registro">Excluir</button></span></div>`).join('')}${so}`;
+}
+// aceita "3,2"; recusa valores impossíveis para o tempo do treino (acima de 25 km/h)
+const lerKm = (txt, seg) => { const v = Number(String(txt).replace(',', '.')); return v > 0 && v <= seg / 3600 * 25 ? Math.round(v * 1000) / 1000 : null; };
+async function corrigirRegistro(r) {
+  const txt = prompt('Quantos km o visor da esteira mostrou?', nBR(r.distancia_km, 2)); if (txt == null) return;
+  const km = lerKm(txt, r.duracao_seg); if (!km) return cx.aviso('Confira a distância digitada');
+  const n = corrigirDistancia({ km: Number(r.distancia_km), corridaKm: Number(r.corrida_km), seg: r.duracao_seg, corridaSeg: r.corrida_seg }, km), novo = { distancia_km: km, corrida_km: Math.round(n.corridaKm * 1000) / 1000 };
+  await cx.q(cx.sb.from('corrida_registros').update(novo).eq('id', r.id));
+  if (r.treino_id) await cx.q(cx.sb.from('treinos').update({ distancia_km: Math.round(km * 100) / 100, kcal_ativas: kcalAtivas(await cx.pesoAtual().catch(() => null), n) }).eq('id', r.treino_id));
+  D.regs = D.regs.map(x => x.id === r.id ? { ...x, ...novo } : x); cx.aviso('Distância corrigida'); desenhar();
 }
 async function apagarRegistro(r) {
   if (!confirm('Excluir este registro de corrida?')) return;
@@ -435,9 +446,10 @@ function abrirPlayer(s) {
 
 // ---------------- fim ----------------
 function telaFim(s, completo) {
-  const x = totais(s.etapas, s.real); let esf = null;
+  let x = totais(s.etapas, s.real), esf = null; const calc = x;
   pintar(`<section class="cor-capa" style="--c:${s.treino.cor}"><small>${completo ? 'Treino concluído' : 'Treino encerrado antes do fim'}</small><h2>${esc(s.treino.nome)}</h2><div class="cor-nums"><div><b>${nBR(x.km, 2)}</b><small>km</small></div><div><b>${relogio(x.seg)}</b><small>tempo</small></div><div><b>${vel(x.corridaSeg ? x.corridaKm / x.corridaSeg * 3600 : 0)}</b><small>km/h correndo</small></div></div></section>
     <section class="cor-cx"><h2>Como foi o esforço?</h2><div class="cor-esf">${Array.from({ length: 10 }, (_, i) => `<button data-esf="${i + 1}" aria-pressed="false">${i + 1}</button>`).join('')}</div><small>1 = muito fácil · 5 = moderado · 10 = no limite</small>
+    <label for="f-km">Distância no visor da esteira, em km (opcional)</label><input id="f-km" inputmode="decimal" placeholder="pelo app: ${nBR(x.km, 2)}"><small>O app calcula pelas velocidades marcadas. O visor da esteira é o valor mais confiável.</small>
     <label for="f-obs">Observação (opcional)</label><input id="f-obs" maxlength="300" placeholder="ex.: panturrilha pesada">
     <div id="f-rep" hidden><label for="f-av">Próximo passo no plano</label><select id="f-av"><option value="1">Avançar para o próximo treino</option><option value="0">Repetir este treino</option></select><small id="f-dica"></small></div></section>
     <button class="cor-ir" id="f-salvar">Salvar treino</button><button class="cor-sec cor-larg" id="f-desc">Descartar</button>`);
@@ -452,6 +464,8 @@ function telaFim(s, completo) {
   $('#f-salvar').onclick = async ev => {
     if (!esf) return cx.aviso('Marque o esforço de 1 a 10');
     if (x.seg < 1) return cx.aviso('Nenhum tempo registrado: use Descartar');
+    const visor = $('#f-km').value.trim(); x = calc;
+    if (visor) { const km = lerKm(visor, x.seg); if (!km) return cx.aviso('Confira a distância da esteira'); x = corrigirDistancia(calc, km); }
     ev.target.disabled = true; let geral = null;
     try {
       const peso = await cx.pesoAtual().catch(() => null), kcal = kcalAtivas(Number(peso?.peso_kg ?? peso) || null, x);
