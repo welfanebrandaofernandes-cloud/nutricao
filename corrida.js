@@ -1,6 +1,6 @@
 // Corrida: plano, modo treino, treinos próprios e histórico. Fica dentro da aba Treinos.
-import { PLANO, FASES, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio, maisDias, diasEntre, agenda, mudarVelocidade, juntarPartes, proximasTrocas, corrigirDistancia } from './corrida-plano.js?v=202612291530';
-import { manterTela, telaAcesa } from './tela-acesa.js?v=202612291530';
+import { PLANO, FASES, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio, maisDias, diasEntre, agenda, mudarVelocidade, juntarPartes, proximasTrocas, corrigirDistancia } from './corrida-plano.js?v=202701012130';
+import { manterTela, telaAcesa } from './tela-acesa.js?v=202701012130';
 
 const GUARDA = 'corridaEmAndamento';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -27,7 +27,8 @@ export async function telaCorrida(contexto) {
   const [cfg, meus, regs, garmin] = await Promise.all([
     q(sb.from('corrida_config').select('*')), q(sb.from('corrida_treinos').select('*').order('criado_em')),
     q(sb.from('corrida_registros').select('*').order('data', { ascending: false }).order('criado_em', { ascending: false }).limit(1000)), lerGarmin().catch(e => (console.error(e), []))]);
-  D = { cfg: { ajuste_kmh: 0, voz: true, datas: [], ...cfg[0] }, meus, regs, garmin };
+  D = { cfg: { ajuste_kmh: 0, voz: true, datas: [], ...cfg[0] }, meus, regs, garmin, zonas: null };
+  D.zonas = await carregarZonas().catch(e => (console.error(e), null));
   await verInscricao().catch(e => console.error(e));
   desenhar();
   // Treino recente ainda sem os dados do relógio: busca sozinho, no máximo a cada 10 min.
@@ -48,7 +49,7 @@ function pares() {
   return { m, soltas: D.garmin.filter(g => !usados.has(g.id)) };
 }
 const doRelogio = r => pares().m.get(r.id);
-const txtGarmin = g => [g.fc_media && `FC média ${g.fc_media}`, g.fc_max && `máx. ${g.fc_max}`, g.cadencia && `cadência ${Math.round(g.cadencia)}`, g.kcal_ativas && `${g.kcal_ativas} kcal`].filter(Boolean).join(' · ');
+const txtGarmin = g => [g.fc_media && `FC média ${g.fc_media}${zonaDe(g.fc_media) != null ? ` (${ZONAS[zonaDe(g.fc_media)][0]})` : ''}`, g.fc_max && `máx. ${g.fc_max}`, g.cadencia && `cadência ${Math.round(g.cadencia)}`, g.kcal_ativas && `${g.kcal_ativas} kcal`].filter(Boolean).join(' · ');
 async function sincronizar(dias, quieto = false) {
   try {
     const r = await cx.sincronizarGarmin(dias);
@@ -58,6 +59,63 @@ async function sincronizar(dias, quieto = false) {
   } catch (e) { if (!quieto) cx.falha(e); }
   finally { if (sub === 'historico' && cx.tela.querySelector('.cor-abas')) desenhar(); }
 }
+
+// ---------------- zonas de frequência cardíaca ----------------
+// Karvonen: FC de repouso (média dos últimos dias do Garmin) e FC máxima = a maior entre 208 − 0,7 × idade e a maior já vista nas corridas.
+const ZONAS = [['Z1', 'Recuperação', 0.5, 0.6, '#60a5fa'], ['Z2', 'Leve (conversa)', 0.6, 0.7, '#4ade80'], ['Z3', 'Moderada', 0.7, 0.8, '#facc15'], ['Z4', 'Forte (limiar)', 0.8, 0.9, '#fb923c'], ['Z5', 'Máxima', 0.9, 1, '#f43f5e']];
+const ALVO = { base: [2, 2], leve: [2, 2], longo: [2, 2], escada: [3, 4], ritmo: [3, 4], tiros: [4, 5], teste: [4, 5] };
+async function carregarZonas() {
+  const [rep, perf] = await Promise.all([
+    cx.q(cx.sb.from('garmin_resumos_diarios').select('fc_repouso').not('fc_repouso', 'is', null).order('data', { ascending: false }).limit(7)),
+    cx.q(cx.sb.from('perfis').select('data_nascimento').limit(1))]);
+  const fcRep = rep.length ? Math.round(rep.reduce((a, r) => a + r.fc_repouso, 0) / rep.length) : null;
+  const nasc = perf[0]?.data_nascimento, idade = nasc ? (Date.now() - new Date(nasc + 'T12:00:00')) / 31557600000 : null;
+  const vistaMax = Math.max(0, ...(D?.garmin || []).map(g => g.fc_max || 0));
+  const teorica = idade ? Math.round(208 - 0.7 * idade) : null;
+  const fcMax = Math.max(teorica || 0, vistaMax) || null;
+  if (!fcRep || !fcMax) return null;
+  const faixa = (a, b) => [Math.round(fcRep + (fcMax - fcRep) * a), Math.round(fcRep + (fcMax - fcRep) * b)];
+  return { fcRep, fcMax, teorica, vistaMax, faixas: ZONAS.map(z => faixa(z[2], z[3])) };
+}
+const zonaDe = fc => { const z = D.zonas; if (!z || !fc) return null; const i = z.faixas.findIndex(([a, b]) => fc < b); return i < 0 ? 4 : Math.max(0, i); };
+const txtAlvo = t => { const a = ALVO[t.tipo], z = D.zonas; if (!a || !z) return ''; const [de, ate] = a;
+  return `<section class="cor-cx"><h2>Zona-alvo de frequência cardíaca</h2><p><b style="color:${ZONAS[ate - 1][4]}">Z${de}${ate !== de ? `–Z${ate}` : ''}</b> · ${z.faixas[de - 1][0]} a ${z.faixas[ate - 1][1]} bpm${de === 2 ? ' — se passar disso, diminua a velocidade' : ''}.</p></section>`; };
+function htmlZonas() {
+  const z = D.zonas;
+  if (!z) return `<section class="cor-cx"><h2>Zonas de frequência cardíaca</h2><p class="cor-nota" style="margin:0">Para calcular, o app precisa da sua data de nascimento no Perfil e da FC de repouso do Garmin (sincronize o relógio).</p></section>`;
+  return `<section class="cor-cx"><h2>Suas zonas de frequência cardíaca</h2>${ZONAS.map(([c, n, , , cor], i) => `<div class="linha" style="align-items:center;gap:8px;margin:3px 0"><b style="color:${cor};width:28px">${c}</b><span style="flex:1">${n}</span><span>${z.faixas[i][0]}–${z.faixas[i][1]} bpm</span></div>`).join('')}
+    <small class="cor-nota">FC de repouso ${z.fcRep} bpm (Garmin, últimos dias) · FC máxima ${z.fcMax} bpm (${z.vistaMax >= (z.teorica || 0) ? 'a maior vista nas suas corridas' : 'estimada pela idade'}).</small></section>`;
+}
+
+// ---------------- recordes e carga ----------------
+const pace = kmh => { if (!kmh) return '—'; const s = Math.round(3600 / kmh); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}/km`; };
+function htmlRecordes(R, sem) {
+  const feitos = R.filter(r => r.duracao_seg > 0);
+  if (!feitos.length) return '';
+  const vc = r => r.corrida_seg > 0 ? r.corrida_km / r.corrida_seg * 3600 : 0;
+  const maior = feitos.reduce((a, r) => Number(r.distancia_km) > Number(a.distancia_km) ? r : a);
+  const maisTempo = feitos.reduce((a, r) => r.duracao_seg > a.duracao_seg ? r : a);
+  const rapido = feitos.filter(r => r.corrida_km >= 1).reduce((a, r) => !a || vc(r) > vc(a) ? r : a, null);
+  const rap5 = feitos.filter(r => r.corrida_km >= 5).reduce((a, r) => !a || vc(r) > vc(a) ? r : a, null);
+  const d = r => new Date(r.data + 'T12:00:00').toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+  const atual = sem.at(-1).km, ant = sem.at(-2).km, media4 = sem.slice(-5, -1).reduce((a, x) => a + x.km, 0) / 4;
+  const subida = ant > 0 ? (atual - ant) / ant : null;
+  const carga = subida != null && subida > 0.1 && atual > 3
+    ? `<div class="aviso">⚠️ Esta semana já está ${Math.round(subida * 100)}% acima da anterior (${nBR(ant)} → ${nBR(atual)} km). Aumentar mais de 10% por semana eleva o risco de lesão: segure o volume.</div>`
+    : `<p class="cor-nota" style="margin:0">Carga em dia: esta semana ${nBR(atual)} km · média das 4 anteriores ${nBR(media4)} km.</p>`;
+  let seq = 0; for (let i = sem.length - 1; i >= 0 && sem[i].km > 0; i--) seq++;
+  return `<section class="cor-cx"><h2>Recordes pessoais</h2>
+    <div class="linha" style="margin:3px 0"><span>Maior distância</span><b>${nBR(maior.distancia_km, 2)} km <small>(${d(maior)})</small></b></div>
+    <div class="linha" style="margin:3px 0"><span>Treino mais longo</span><b>${relogio(maisTempo.duracao_seg)} <small>(${d(maisTempo)})</small></b></div>
+    ${rapido ? `<div class="linha" style="margin:3px 0"><span>Corrida mais rápida (≥ 1 km)</span><b>${vel(vc(rapido))} km/h · ${pace(vc(rapido))} <small>(${d(rapido)})</small></b></div>` : ''}
+    ${rap5 ? `<div class="linha" style="margin:3px 0"><span>Mais rápida com ≥ 5 km correndo</span><b>${vel(vc(rap5))} km/h · ${pace(vc(rap5))} <small>(${d(rap5)})</small></b></div>` : ''}
+    <div class="linha" style="margin:3px 0"><span>Semanas seguidas correndo</span><b>${seq}</b></div></section>
+    <section class="cor-cx"><h2>Carga da semana</h2>${carga}</section>`;
+}
+
+// ---------------- GPS (corrida na rua) ----------------
+const distM = (a, b) => { const R = 6371000, r = x => x * Math.PI / 180, dLa = r(b.lat - a.lat), dLo = r(b.lon - a.lon);
+  const h = Math.sin(dLa / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dLo / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
 
 function pintar(html) {
   cx.tela.innerHTML = `<div class="cor">${html}</div>`;
@@ -175,6 +233,7 @@ function htmlHistorico() {
   const mx = Math.max(1, ...sem.map(s => s.km));
   const vm = r => r.corrida_seg > 0 ? r.corrida_km / r.corrida_seg * 3600 : 0;
   return `${garmin}<div class="cor-nums"><div><b>${nBR(R.reduce((a, r) => a + Number(r.distancia_km), 0))}</b><small>km no total</small></div><div><b>${nBR(Math.max(...R.map(r => Number(r.distancia_km))))}</b><small>km no maior treino</small></div><div><b>${R.length}</b><small>treinos</small></div></div>
+  ${htmlRecordes(R, sem)}${htmlZonas()}
   <section class="cor-cx"><h2>Km por semana</h2><div class="cor-barras">${sem.map(s => `<div><small>${s.km ? nBR(s.km) : ''}</small><i style="height:${s.km / mx * 100}px"></i><small>${s.k.slice(8)}/${s.k.slice(5, 7)}</small></div>`).join('')}</div></section>
   ${R.map(r => `<div class="cor-reg"><div><b>${esc(r.nome)}</b><small>${new Date(r.data + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' })} · ${nBR(r.distancia_km, 2)} km · ${relogio(r.duracao_seg)} · correndo a ${vel(vm(r))} km/h${r.esforco ? ` · esforço ${r.esforco}` : ''}${r.completo ? '' : ' · incompleto'}</small>${m.has(r.id) ? `<small class="cor-rel">Garmin: ${txtGarmin(m.get(r.id))}</small>` : ''}${r.observacao ? `<small>${esc(r.observacao)}</small>` : ''}</div><span class="cor-acoes">${r.duracao_seg ? `<button data-kmreg="${r.id}">Corrigir km</button>` : ''}<button data-delreg="${r.id}" aria-label="Excluir registro">Excluir</button></span></div>`).join('')}${so}`;
 }
@@ -202,6 +261,8 @@ function detalhe(t) {
     ${t.obj ? `<section class="cor-cx cor-did"><h2>Para que serve</h2><p>${esc(t.obj)}</p><h2>Como fazer</h2><p>${esc(t.como)}</p><h2>Esforço esperado</h2><p>${t.esf} de 10</p></section>` : ''}
     ${blocos.map(b => { const princ = !/aquec/i.test(b.titulo); return `<section class="cor-bloco ${princ ? 'princ' : ''}" style="--c:${corDe(t)}"><header><b>${esc(b.titulo)}</b>${b.vezes > 1 ? `<span>${b.vezes} vezes</span>` : ''}</header>${b.etapas.map(e => `<div class="cor-et ${e.t}"><span>${++n}</span><div><b>${medida(e)}${e.conv ? ' em ritmo de conversa' : e.t === 'c' ? ` a ${vel(e.v)} km/h` : ' caminhando'}</b><small>${e.conv ? `${e.km != null ? `${relogio(segundosDa(e))} · ` : ''}até ${vel(e.v)} km/h, ou mais lento` : e.t === 'c' ? `${e.km != null ? `${relogio(segundosDa(e))} · ` : ''}faixa ${vel(e.v - 0.3)} a ${vel(e.v + 0.3)}` : `cerca de ${vel(e.v)} km/h`}</small></div><em>${e.t === 'c' ? 'Corrida' : 'Descanso'}</em></div>`).join('')}</section>`; }).join('')}
     ${inscrito ? '' : htmlAvisos()}
+    ${txtAlvo(t)}
+    <label class="cor-nota" style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="c-gps" style="width:auto"> Correr na rua — medir distância e ritmo pelo GPS do celular</label>
     <button class="cor-ir" id="c-comecar">Começar treino</button>
     <div class="linha">${t.id ? '<button class="cor-sec" id="c-editar">Editar</button><button class="cor-sec" id="c-excluir">Excluir</button>' : '<button class="cor-sec" id="c-copiar">Copiar e editar</button>'}${t.chave && proximo(D.regs)?.chave === t.chave ? '<button class="cor-sec" id="c-pular">Pular este</button>' : ''}</div>`);
   const $ = s => cx.tela.querySelector(s);
@@ -210,7 +271,9 @@ function detalhe(t) {
     if (ler() && !confirm('Há outro treino em andamento. Descartar e começar este?')) return;
     prepararSom();
     const etapas = expandir(blocos);
-    abrirPlayer({ treino: { nome: t.nome, chave: t.chave || null, cor: corDe(t) }, etapas, i: 0, base: 0, desde: null, real: etapas.map(() => 0), novo: true });
+    const gps = $('#c-gps')?.checked || false;
+    if (gps && !('geolocation' in navigator)) return cx.aviso('Este aparelho não oferece GPS ao app');
+    abrirPlayer({ treino: { nome: t.nome, chave: t.chave || null, cor: corDe(t), tipo: t.tipo || 'meu' }, etapas, i: 0, base: 0, desde: null, real: etapas.map(() => 0), novo: true, gps, gpsM: 0 });
   };
   if ($('#c-copiar')) $('#c-copiar').onclick = () => editor({ nome: t.nome + ' (cópia)', blocos: structuredClone(blocos) });
   if ($('#c-editar')) $('#c-editar').onclick = () => editor(structuredClone(t));
@@ -365,6 +428,18 @@ function abrirPlayer(s) {
   document.body.append(p); document.body.style.overflow = 'hidden';
   const $ = i => p.querySelector('#p-' + i);
   let ultimaEtapa = -1, ultimoSeg = null, fim = false;
+  // GPS: soma a distância entre pontos precisos (≤ 30 m) enquanto o treino corre; mostra o ritmo do último minuto.
+  let gpsId = null, ultPonto = null; const recentes = [];
+  const gpsLigar = () => { if (!s.gps || gpsId != null) return; ultPonto = null;
+    gpsId = navigator.geolocation.watchPosition(pos => {
+      const c = pos.coords; if (c.accuracy > 30 || s.desde == null) return;
+      const pt = { lat: c.latitude, lon: c.longitude, t: pos.timestamp };
+      if (ultPonto) { const d = distM(ultPonto, pt), dt = (pt.t - ultPonto.t) / 1000; if (dt > 0 && d / dt < 12) { s.gpsM += d; recentes.push({ t: pt.t, d }); } }
+      ultPonto = pt; while (recentes.length && pt.t - recentes[0].t > 60000) recentes.shift();
+    }, err => cx.aviso(err.code === 1 ? 'Permita a localização para medir pelo GPS' : 'GPS sem sinal'), { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 }); };
+  const gpsDesligar = () => { if (gpsId != null) navigator.geolocation.clearWatch(gpsId); gpsId = null; ultPonto = null; };
+  const gpsTexto = () => { if (!s.gps) return; const m = recentes.reduce((a, r) => a + r.d, 0), dt = recentes.length > 1 ? (recentes.at(-1).t - recentes[0].t) / 1000 : 0;
+    const kmh = dt > 10 ? m / dt * 3.6 : 0; $('un').textContent = `na rua · GPS ${nBR(s.gpsM / 1000, 2)} km${kmh ? ` · agora ${pace(kmh)}` : ''} · alvo ${pace(s.etapas[s.i]?.v)}`; };
   const passou = () => (s.base + (s.desde != null ? Date.now() - s.desde : 0)) / 1000;
   const textos = (e, px) => {
     $('vel').textContent = vel(e.v);
@@ -396,9 +471,10 @@ function abrirPlayer(s) {
     const tudo = e.orig ? (e.km != null ? ((e.antes || 0) + kmDa(e, x)) / e.orig.km : ((e.antes || 0) + x) / e.orig.seg) : x / dur;
     $('bar').style.width = Math.min(100, tudo * 100) + '%';
     $('play').textContent = s.desde != null ? 'Pausar' : s.novo ? 'Começar' : 'Continuar';
+    gpsTexto();
     $('tela').textContent = s.desde == null ? '' : telaAcesa() ? 'Tela mantida acesa' : 'A tela pode apagar: desligue o Modo Pouca Energia';
   };
-  const pausar = () => { avancarRelogio(s, Date.now()); if (s.i < s.etapas.length) s.base += Date.now() - s.desde; s.desde = null; guardar(s); avisar(null); try { speechSynthesis.cancel(); mudo?.pause(); } catch {} pinta(); };
+  const pausar = () => { gpsDesligar(); avancarRelogio(s, Date.now()); if (s.i < s.etapas.length) s.base += Date.now() - s.desde; s.desde = null; guardar(s); avisar(null); try { speechSynthesis.cancel(); mudo?.pause(); } catch {} pinta(); };
   const irPara = i => { avancarRelogio(s, Date.now()); if (s.i >= s.etapas.length) return pinta(); s.real[s.i] = i > s.i ? passou() : 0; if (i <= s.i) i = juntarPartes(s, i); s.i = i; s.base = 0; s.real[i] = 0; if (s.desde != null) s.desde = Date.now(); ultimaEtapa = -1; guardar(s); pinta(); if (!fim && s.desde != null) avisar(s, 800); };
   // etapa anterior de verdade (não a parte anterior da mesma etapa)
   const inicio = i => { const g = s.etapas[i]?.g; while (g && s.etapas[i - 1]?.g === g) i--; return i; };
@@ -410,7 +486,7 @@ function abrirPlayer(s) {
     textos(s.etapas[s.i], s.etapas[s.i + 1]); if (s.etapas[s.i].v !== nova) cx.aviso('Vale a partir da próxima volta'); pinta();
   });
   $('play').onclick = () => s.desde != null ? pausar() : (ultimaEtapa = -1, iniciarEtapa());
-  function iniciarEtapa() { prepararSom(); s.desde = Date.now(); s.novo = false; pinta(); avisar(s); manterTela().then(pinta); }
+  function iniciarEtapa() { prepararSom(); s.desde = Date.now(); s.novo = false; gpsLigar(); pinta(); avisar(s); manterTela().then(pinta); }
   $('pro').onclick = () => irPara(s.i + 1);
   $('ant').onclick = () => { const a = inicio(s.i); irPara(passou() > 5 || a < s.i ? s.i : Math.max(0, a - 1)); };
   $('sair').onclick = () => {
@@ -432,7 +508,7 @@ function abrirPlayer(s) {
   if (controles() && 'mediaSession' in navigator) for (const [k, f] of [['play', () => { if (s.desde == null) $('play').click(); }], ['pause', () => { if (s.desde != null) $('play').click(); }], ['nexttrack', () => $('pro').click()], ['previoustrack', () => $('ant').click()]]) try { navigator.mediaSession.setActionHandler(k, () => { f(); midia(); }); } catch {}
   lembrarAcesso(); const renova = setInterval(lembrarAcesso, 60000);
   const tique = setInterval(pinta, 200);
-  function fechar() { fim = true; clearInterval(tique); clearInterval(renova); document.removeEventListener('visibilitychange', volta); try { mudo?.pause(); if ('mediaSession' in navigator) { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } } catch {} p.remove(); document.body.style.overflow = ''; }
+  function fechar() { fim = true; gpsDesligar(); clearInterval(tique); clearInterval(renova); document.removeEventListener('visibilitychange', volta); try { mudo?.pause(); if ('mediaSession' in navigator) { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } } catch {} p.remove(); document.body.style.overflow = ''; }
   function terminar(tudo) {
     s.desde = null; s.acabou = true; avisar(null);
     const completo = s.etapas.every((e, i) => s.real[i] >= segundosDa(e) - 1);
@@ -440,7 +516,7 @@ function abrirPlayer(s) {
     if (tudo) { bipe(1320, 0.6); falar(completo ? 'Treino concluído. Parabéns!' : 'Fim do treino.'); }
     telaFim(s, completo);
   }
-  if (s.desde != null) { avisar(s); manterTela().then(pinta); }
+  if (s.desde != null) { avisar(s); gpsLigar(); manterTela().then(pinta); }
   pinta();
 }
 
@@ -449,7 +525,7 @@ function telaFim(s, completo) {
   let x = totais(s.etapas, s.real), esf = null; const calc = x;
   pintar(`<section class="cor-capa" style="--c:${s.treino.cor}"><small>${completo ? 'Treino concluído' : 'Treino encerrado antes do fim'}</small><h2>${esc(s.treino.nome)}</h2><div class="cor-nums"><div><b>${nBR(x.km, 2)}</b><small>km</small></div><div><b>${relogio(x.seg)}</b><small>tempo</small></div><div><b>${vel(x.corridaSeg ? x.corridaKm / x.corridaSeg * 3600 : 0)}</b><small>km/h correndo</small></div></div></section>
     <section class="cor-cx"><h2>Como foi o esforço?</h2><div class="cor-esf">${Array.from({ length: 10 }, (_, i) => `<button data-esf="${i + 1}" aria-pressed="false">${i + 1}</button>`).join('')}</div><small>1 = muito fácil · 5 = moderado · 10 = no limite</small>
-    <label for="f-km">Distância no visor da esteira, em km (opcional)</label><input id="f-km" inputmode="decimal" placeholder="pelo app: ${nBR(x.km, 2)}"><small>O app calcula pelas velocidades marcadas. O visor da esteira é o valor mais confiável.</small>
+    <label for="f-km">${s.gps ? 'Distância medida pelo GPS, em km (pode corrigir)' : 'Distância no visor da esteira, em km (opcional)'}</label><input id="f-km" inputmode="decimal" placeholder="pelo app: ${nBR(x.km, 2)}" value="${s.gps && s.gpsM > 50 ? nBR(s.gpsM / 1000, 2) : ''}"><small>O app calcula pelas velocidades marcadas. O visor da esteira é o valor mais confiável.</small>
     <label for="f-obs">Observação (opcional)</label><input id="f-obs" maxlength="300" placeholder="ex.: panturrilha pesada">
     <div id="f-rep" hidden><label for="f-av">Próximo passo no plano</label><select id="f-av"><option value="1">Avançar para o próximo treino</option><option value="0">Repetir este treino</option></select><small id="f-dica"></small></div></section>
     <button class="cor-ir" id="f-salvar">Salvar treino</button><button class="cor-sec cor-larg" id="f-desc">Descartar</button>`);
@@ -471,7 +547,26 @@ function telaFim(s, completo) {
       const peso = await cx.pesoAtual().catch(() => null), kcal = kcalAtivas(Number(peso?.peso_kg ?? peso) || null, x);
       geral = await cx.q(cx.sb.from('treinos').insert({ data: cx.hojeISO(), tipo: 'corrida', duracao_min: Math.max(0.1, Math.round(x.seg / 6) / 10), distancia_km: Math.round(x.km * 100) / 100, kcal_ativas: kcal, descricao: `${s.treino.nome} (calorias estimadas)` }).select('id').single());
       const [r] = await cx.q(cx.sb.from('corrida_registros').insert({ data: cx.hojeISO(), nome: s.treino.nome, plano_chave: s.treino.chave, completo, avancar: s.treino.chave ? $('#f-av').value === '1' : true, duracao_seg: Math.round(x.seg), distancia_km: Math.round(x.km * 1000) / 1000, corrida_km: Math.round(x.corridaKm * 1000) / 1000, corrida_seg: Math.round(x.corridaSeg), esforco: esf, observacao: $('#f-obs').value.trim() || null, treino_id: geral.id }).select());
-      D.regs.unshift(r); guardar(null); sub = 'plano'; cx.aviso('Treino salvo'); desenhar();
+      D.regs.unshift(r); guardar(null); sub = 'plano';
+      const msg = await adaptar(s.treino.chave, esf, completo).catch(() => null);
+      cx.aviso(msg || 'Treino salvo'); desenhar();
     } catch (e) { if (geral) await cx.sb.from('treinos').delete().eq('id', geral.id); ev.target.disabled = false; cx.falha(e); }
   };
+}
+
+
+// ---------------- plano que se adapta ----------------
+// Compara o esforço que você marcou com o esperado do treino. Muito mais fácil: as velocidades do plano sobem 0,2 km/h.
+// Bem mais difícil ou não terminou: descem 0,2 km/h. Limite de −2 a +2 km/h sobre o plano original.
+async function adaptar(chave, esf, completo) {
+  if (!chave) return null;
+  const t = TODOS_DO_PLANO.find(x => x.chave === chave); if (!t?.esf) return null;
+  const [baixo, alto = baixo] = String(t.esf).match(/\d+/g)?.map(Number) || []; if (!baixo) return null;
+  const atual = Number(D.cfg.ajuste_kmh || 0);
+  let passo = 0; if (!completo || esf >= alto + 2) passo = -0.2; else if (esf <= baixo - 2) passo = 0.2;
+  if (!passo) return 'Treino salvo · esforço dentro do esperado, plano mantido';
+  const novo = Math.max(-2, Math.min(2, Math.round((atual + passo) * 10) / 10));
+  if (novo === atual) return 'Treino salvo';
+  await salvarConfig({ ajuste_kmh: novo });
+  return `Treino salvo · ${passo > 0 ? 'foi mais fácil que o esperado: velocidades do plano +0,2 km/h' : 'foi pesado: velocidades do plano −0,2 km/h'} (ajuste total ${novo > 0 ? '+' : ''}${vel(novo)})`;
 }
