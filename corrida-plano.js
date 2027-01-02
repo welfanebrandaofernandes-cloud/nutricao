@@ -104,6 +104,39 @@ const longo65 = { ...T('longo', 'prog', '6,5 km longo progressivo', []), blocos:
 const t400 = (n, dist) => ({ ...T('tiros', 'tiros', `400 m repetições (${n} voltas)`, []), blocos: [bloco('Aquecimento', [conversa(km(dist), 8.3), anda(90)]), bloco('Repetição', [corre(km(0.4), 10.4), anda(60)], n), bloco('Desaquecimento', [conversa(km(1.5), 8.3)])] });
 export const PRONTOS = [t400(6, 1.3), t400(5, 1.5), { ...piramide(), nome: 'Intervalos em pirâmide' }, { ...variaveis(3, 9.6, 8.8, 1.2, 8.4, 1.4), nome: '400 m variáveis' }, longo65];
 
+// ---- mais estilos (velocidades pensadas para quem corre leve a ~9,5 km/h e forte a ~11–12 km/h) ----
+const W = (tipo, nome, obj, como, esf, blocos) => ({ tipo, nome, obj, como, esf, blocos });
+const aqCorre = (v = 8.5, m = 5) => bloco('Aquecimento', [anda(180), conversa(min(m), v)]);
+const desCorre = (v = 8.5, m = 4) => bloco('Desaquecimento', [conversa(min(m), v), anda(180)]);
+PRONTOS.push(
+  W('leve', 'Corrida contínua 30 min', 'Construir base aeróbica: correr sem parar, no ritmo de conversa.', 'Tem que dar para falar frases inteiras. Se ofegar, baixe 0,5 km/h.', '4 a 5',
+    [bloco('Aquecimento', [anda(300)]), bloco('Corrida contínua', [conversa(min(30), 9.2)]), des(4)]),
+  W('leve', 'Regenerativo 25 min', 'Recuperar depois de treino forte, fazendo o sangue circular sem cansar.', 'Bem devagar, quase fácil demais. É para sair melhor do que entrou.', '2 a 3',
+    [bloco('Aquecimento', [anda(300)]), bloco('Trote leve', [conversa(min(25), 8.2)]), des(3)]),
+  W('ritmo', 'Fartlek 10 × 1 min', 'Variar a velocidade de forma brincalhona: melhora o fôlego sem a dureza de um tiro.', '1 minuto mais rápido, 1 minuto trotando, sem parar de correr.', '6 a 7',
+    [aqCorre(), bloco('Fartlek', [corre(min(1), 11.5), conversa(min(1), 8.8)], 10), desCorre()]),
+  W('ritmo', 'Tempo run 15 min', 'Treinar o ritmo "confortavelmente difícil" (limiar), que sustenta provas de 5 a 15 km.', 'Dá para falar só poucas palavras. Constante do início ao fim do bloco.', '7',
+    [aqCorre(8.8, 8), bloco('Ritmo forte contínuo', [corre(min(15), 10.6)]), desCorre(8.5, 5)]),
+  W('ritmo', 'Progressivo 30 min', 'Ensinar a acelerar com o corpo já cansado e terminar forte.', 'Comece fácil. A cada 5 minutos a esteira sobe; só o último bloco é forte.', '5 a 7',
+    [bloco('Aquecimento', [anda(240)]), bloco('Progressão', [conversa(min(5), 8.6), conversa(min(5), 9.2), corre(min(5), 9.8), corre(min(5), 10.4), corre(min(5), 11), corre(min(5), 11.6)]), des(4)]),
+  W('ritmo', 'Negativo 5 km', 'Fazer a segunda metade mais rápida que a primeira, a melhor estratégia de prova.', 'Segure-se na primeira metade, mesmo se estiver fácil.', '6',
+    [bloco('Aquecimento', [anda(240)]), bloco('Primeira metade', [conversa(km(2.5), 9.5)]), bloco('Segunda metade', [corre(km(2.5), 10.6)]), des(4)]),
+  W('tiros', 'Subidas 8 × 1 min (inclinação 6%)', 'Ganhar força nas pernas e potência com menos impacto que um tiro no plano.', 'Nos blocos de subida, coloque a esteira em 6% de inclinação; na caminhada volte para 0%.', '7 a 8',
+    [aqCorre(), bloco('Subida 6% + caminhada plana', [corre(min(1), 9.5), anda(90)], 8), desCorre()]),
+  W('tiros', 'Tiros 10 × 200 m', 'Velocidade pura e técnica de passada com pouco volume.', 'Rápido mas solto, sem travar os ombros. Caminhe bem na recuperação.', '8',
+    [aqCorre(8.8, 8), bloco('Tiro + caminhada', [corre(km(0.2), 13), anda(75)], 10), desCorre()]),
+  W('tiros', 'Tiros 4 × 1 km', 'Aumentar a velocidade que você aguenta por vários minutos (VO2máx).', 'Forte e constante nos 4; se o último não sair, pare no terceiro.', '8',
+    [aqCorre(8.8, 8), bloco('1 km forte + caminhada', [corre(km(1), 11.8), anda(150)], 4), desCorre()]),
+  W('escada', 'Escada descendente 5-4-3-2-1', 'Sustentar esforço e acelerar conforme o trecho fica mais curto.', 'Cada degrau é mais curto e mais rápido. Caminhe 1 minuto entre eles.', '7',
+    [aqCorre(), bloco('5 min', [corre(min(5), 10.2), anda(60)]), bloco('4 min', [corre(min(4), 10.6), anda(60)]), bloco('3 min', [corre(min(3), 11), anda(60)]), bloco('2 min', [corre(min(2), 11.6), anda(60)]), bloco('1 min', [corre(min(1), 12.4), anda(60)]), desCorre()]),
+  W('leve', 'Leve + 6 acelerações', 'Corrida fácil com acelerações curtas para soltar a passada, sem cansar.', 'Nas acelerações, suba rápido a velocidade mas sem sprint máximo; volte a caminhar.', '4 a 5',
+    [bloco('Aquecimento', [anda(240)]), bloco('Corrida leve', [conversa(min(20), 9.2)]), bloco('Aceleração + caminhada', [corre({ seg: 20 }, 12.8), anda(40)], 6), des(3)]),
+  W('longo', 'Longo contínuo 8 km', 'Aumentar a resistência para distâncias maiores, rumo aos 15 km.', 'Bem leve do começo ao fim. Água a cada 20 minutos.', '5',
+    [bloco('Aquecimento', [anda(300)]), bloco('Longo', [conversa(km(8), 9.2)]), des(5)]),
+  W('teste', 'Contrarrelógio 3 km', 'Medir sua evolução: repita a cada 4 a 6 semanas e compare o tempo.', 'Aqueça bem. Comece controlado e aumente a velocidade se sobrar fôlego no último km.', '9',
+    [aqCorre(8.8, 8), bloco('3 km o mais rápido que aguentar', [corre(km(3), 11.5)]), desCorre(8.2, 5)]),
+);
+
 // ---- contas ----
 export const segundosDa = e => e.seg != null ? e.seg : Math.round(e.km / e.v * 3600);
 export const kmDa = (e, seg = segundosDa(e)) => e.v * seg / 3600;

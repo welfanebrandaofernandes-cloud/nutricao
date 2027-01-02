@@ -1,6 +1,6 @@
 // Corrida: plano, modo treino, treinos próprios e histórico. Fica dentro da aba Treinos.
-import { PLANO, FASES, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio, maisDias, diasEntre, agenda, mudarVelocidade, juntarPartes, proximasTrocas, corrigirDistancia } from './corrida-plano.js?v=202701012120';
-import { manterTela, telaAcesa } from './tela-acesa.js?v=202701012120';
+import { PLANO, FASES, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio, maisDias, diasEntre, agenda, mudarVelocidade, juntarPartes, proximasTrocas, corrigirDistancia } from './corrida-plano.js?v=202701021135';
+import { manterTela, telaAcesa } from './tela-acesa.js?v=202701021135';
 
 const GUARDA = 'corridaEmAndamento';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -234,7 +234,7 @@ function htmlTreinos() {
   const cartao = (t, attr) => `<button class="cor-cartao" ${attr} style="--c:${corDe(t)}"><b>${esc(t.nome)}</b><small>${resumo(t)}</small>${fita(t)}</button>`;
   return `<button id="c-novo" class="cor-novo">Criar treino</button>
     ${D.meus.map(t => cartao(t, `data-meu="${t.id}"`)).join('')}
-    <h3 class="cor-fase">Prontos, dos seus exemplos</h3>${PRONTOS.map((t, i) => cartao(t, `data-pronto="${i}"`)).join('')}`;
+    <h3 class="cor-fase">Treinos prontos — dos seus exemplos e novos estilos</h3>${PRONTOS.map((t, i) => cartao(t, `data-pronto="${i}"`)).join('')}`;
 }
 function htmlHistorico() {
   const R = D.regs, { m, soltas } = pares();
