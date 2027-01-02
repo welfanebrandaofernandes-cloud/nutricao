@@ -1,6 +1,6 @@
 // Corrida: plano, modo treino, treinos próprios e histórico. Fica dentro da aba Treinos.
-import { PLANO, FASES, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio, maisDias, diasEntre, agenda, mudarVelocidade, juntarPartes, proximasTrocas, corrigirDistancia } from './corrida-plano.js?v=202701012110';
-import { manterTela, telaAcesa } from './tela-acesa.js?v=202701012110';
+import { PLANO, FASES, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio, maisDias, diasEntre, agenda, mudarVelocidade, juntarPartes, proximasTrocas, corrigirDistancia } from './corrida-plano.js?v=202701012115';
+import { manterTela, telaAcesa } from './tela-acesa.js?v=202701012115';
 
 const GUARDA = 'corridaEmAndamento';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -49,7 +49,7 @@ function pares() {
   return { m, soltas: D.garmin.filter(g => !usados.has(g.id)) };
 }
 const doRelogio = r => pares().m.get(r.id);
-const txtGarmin = g => [g.fc_media && `FC média ${g.fc_media}${zonaDe(g.fc_media) != null ? ` (${ZONAS[zonaDe(g.fc_media)][0]})` : ''}`, g.fc_max && `máx. ${g.fc_max}`, g.cadencia && `cadência ${Math.round(g.cadencia)}`, g.kcal_ativas && `${g.kcal_ativas} kcal`].filter(Boolean).join(' · ');
+const txtGarmin = g => [g.fc_media && `FC média ${g.fc_media}${zonaDe(g.fc_media) != null ? ` (${ZONAS[zonaDe(g.fc_media)][0]})` : ''}`, g.fc_max && `máx. ${g.fc_max}`, g.cadencia && `cadência ${Math.round(g.cadencia)}${g.cadencia < 160 ? ' ⚠️' : ''}`, g.kcal_ativas && `${g.kcal_ativas} kcal`].filter(Boolean).join(' · ');
 async function sincronizar(dias, quieto = false) {
   try {
     const r = await cx.sincronizarGarmin(dias);
@@ -140,6 +140,7 @@ function desenhar() {
   t.querySelectorAll('[data-meu]').forEach(b => b.onclick = () => detalhe(D.meus.find(x => x.id == b.dataset.meu)));
   const novo = t.querySelector('#c-novo'); if (novo) novo.onclick = () => editor({ nome: '', blocos: structuredClone(PRONTOS[0].blocos) });
   t.querySelectorAll('[data-kmreg]').forEach(b => b.onclick = () => corrigirRegistro(D.regs.find(r => r.id == b.dataset.kmreg)).catch(cx.falha));
+  t.querySelectorAll('[data-card]').forEach(b => b.onclick = () => compartilhar(D.regs.find(r => r.id == b.dataset.card)).catch(cx.falha));
   t.querySelectorAll('[data-delreg]').forEach(b => b.onclick = () => apagarRegistro(D.regs.find(r => r.id == b.dataset.delreg)).catch(cx.falha));
   ligarCalendario(t); ligarAvisos(() => { const y = window.scrollY; desenhar(); window.scrollTo(0, y); });
   const aj = t.querySelector('#c-ajuste');
@@ -233,9 +234,9 @@ function htmlHistorico() {
   const mx = Math.max(1, ...sem.map(s => s.km));
   const vm = r => r.corrida_seg > 0 ? r.corrida_km / r.corrida_seg * 3600 : 0;
   return `${garmin}<div class="cor-nums"><div><b>${nBR(R.reduce((a, r) => a + Number(r.distancia_km), 0))}</b><small>km no total</small></div><div><b>${nBR(Math.max(...R.map(r => Number(r.distancia_km))))}</b><small>km no maior treino</small></div><div><b>${R.length}</b><small>treinos</small></div></div>
-  ${htmlRecordes(R, sem)}${htmlZonas()}
+  ${htmlRecordes(R, sem)}${htmlCadencia()}${htmlZonas()}
   <section class="cor-cx"><h2>Km por semana</h2><div class="cor-barras">${sem.map(s => `<div><small>${s.km ? nBR(s.km) : ''}</small><i style="height:${s.km / mx * 100}px"></i><small>${s.k.slice(8)}/${s.k.slice(5, 7)}</small></div>`).join('')}</div></section>
-  ${R.map(r => `<div class="cor-reg"><div><b>${esc(r.nome)}</b><small>${new Date(r.data + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' })} · ${nBR(r.distancia_km, 2)} km · ${relogio(r.duracao_seg)} · correndo a ${vel(vm(r))} km/h${r.esforco ? ` · esforço ${r.esforco}` : ''}${r.completo ? '' : ' · incompleto'}</small>${m.has(r.id) ? `<small class="cor-rel">Garmin: ${txtGarmin(m.get(r.id))}</small>` : ''}${r.observacao ? `<small>${esc(r.observacao)}</small>` : ''}</div><span class="cor-acoes">${r.duracao_seg ? `<button data-kmreg="${r.id}">Corrigir km</button>` : ''}<button data-delreg="${r.id}" aria-label="Excluir registro">Excluir</button></span></div>`).join('')}${so}`;
+  ${R.map(r => `<div class="cor-reg"><div><b>${esc(r.nome)}</b><small>${new Date(r.data + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' })} · ${nBR(r.distancia_km, 2)} km · ${relogio(r.duracao_seg)} · correndo a ${vel(vm(r))} km/h${r.esforco ? ` · esforço ${r.esforco}` : ''}${r.completo ? '' : ' · incompleto'}</small>${m.has(r.id) ? `<small class="cor-rel">Garmin: ${txtGarmin(m.get(r.id))}</small>` : ''}${r.observacao ? `<small>${esc(r.observacao)}</small>` : ''}</div><span class="cor-acoes">${r.duracao_seg ? `<button data-card="${r.id}">📤 Compartilhar</button><button data-kmreg="${r.id}">Corrigir km</button>` : ''}<button data-delreg="${r.id}" aria-label="Excluir registro">Excluir</button></span></div>`).join('')}${so}`;
 }
 // aceita "3,2"; recusa valores impossíveis para o tempo do treino (acima de 25 km/h)
 const lerKm = (txt, seg) => { const v = Number(String(txt).replace(',', '.')); return v > 0 && v <= seg / 3600 * 25 ? Math.round(v * 1000) / 1000 : null; };
@@ -576,4 +577,45 @@ async function adaptar(chave, esf, completo, feito) {
   if (novo === atual) return 'Treino salvo';
   await salvarConfig({ ajuste_kmh: novo });
   return `Treino salvo · ${motivo}: velocidades do plano ${passo > 0 ? '+' : '−'}${vel(Math.abs(passo))} km/h (ajuste total ${novo > 0 ? '+' : ''}${vel(novo)})`;
+}
+
+
+// ---------------- cadência (passos por minuto, do Garmin) ----------------
+// Faixa usada como referência: 165–180 ppm. Abaixo de 160, passos mais curtos e rápidos costumam reduzir o impacto.
+function htmlCadencia() {
+  const c = (D.garmin || []).filter(g => g.cadencia > 0).slice(0, 5);
+  if (!c.length) return '';
+  const media = Math.round(c.reduce((a, g) => a + Number(g.cadencia), 0) / c.length);
+  const dica = media < 160 ? `Está baixa. Tente passos <b>mais curtos e mais rápidos</b>, sem aumentar a velocidade: mire em ${Math.min(170, media + 10)} ppm (cerca de +5% a cada poucas semanas). Isso diminui o impacto no joelho e na canela.`
+    : media < 165 ? `Perto do ideal. Se quiser, aumente um pouco (passos mais curtos) até uns 165–170 ppm.`
+    : `Boa cadência. Mantenha.`;
+  return `<section class="cor-cx"><h2>Cadência</h2><p style="margin:0 0 4px"><b>${media} passos/min</b> <small>(média das últimas ${c.length} corridas no Garmin)</small></p><p class="cor-nota" style="margin:0">${dica} Dica: um metrônomo ou playlist no ritmo alvo ajuda.</p></section>`;
+}
+
+// ---------------- card para compartilhar ----------------
+async function compartilhar(r) {
+  if (!r) return;
+  const g = pares().m.get(r.id), W = 1080, H = 1350, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const c = cv.getContext('2d'), tipo = TODOS_DO_PLANO.find(t => t.chave === r.plano_chave)?.tipo || 'meu', cor = TIPOS_CORRIDA[tipo]?.cor || '#38bdf8';
+  const gr = c.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, '#0f172a'); gr.addColorStop(1, '#1e293b'); c.fillStyle = gr; c.fillRect(0, 0, W, H);
+  c.fillStyle = cor; c.fillRect(0, 0, W, 18);
+  const txt = (t, x, y, tam, peso = '600', cl = '#fff', al = 'left') => { c.font = `${peso} ${tam}px -apple-system, system-ui, sans-serif`; c.fillStyle = cl; c.textAlign = al; c.fillText(t, x, y); };
+  const vmed = r.corrida_seg > 0 ? r.corrida_km / r.corrida_seg * 3600 : 0;
+  txt('CORRIDA NA ESTEIRA', 80, 150, 38, '700', cor);
+  txt(new Date(r.data + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }), 80, 205, 36, '400', '#cbd5e1');
+  let nome = r.nome; c.font = '800 72px -apple-system, system-ui, sans-serif'; while (c.measureText(nome).width > W - 160 && nome.length > 4) nome = nome.slice(0, -2);
+  txt(nome === r.nome ? nome : nome + '…', 80, 320, 72, '800');
+  const bloco = (rot, val, un, x, y) => { txt(rot, x, y, 32, '500', '#94a3b8'); txt(val, x, y + 110, 120, '800'); if (un) { c.font = '800 120px -apple-system, system-ui, sans-serif'; const w = c.measureText(val).width; txt(un, x + w + 14, y + 110, 40, '600', '#cbd5e1'); } };
+  bloco('DISTÂNCIA', nBR(r.distancia_km, 2), 'km', 80, 480);
+  bloco('TEMPO', relogio(r.duracao_seg), '', 580, 480);
+  bloco('VELOCIDADE CORRENDO', vel(vmed), 'km/h', 80, 760);
+  bloco('RITMO', pace(vmed).replace('/km', ''), '/km', 580, 760);
+  const extra = [g?.fc_media && `FC média ${g.fc_media} bpm`, g?.cadencia && `cadência ${Math.round(g.cadencia)}`, r.esforco && `esforço ${r.esforco}/10`].filter(Boolean).join('  ·  ');
+  if (extra) txt(extra, 80, 1040, 38, '500', '#e2e8f0');
+  c.fillStyle = cor; c.fillRect(80, 1110, 120, 8);
+  txt('Sistema de Nutrição · Corrida', 80, 1250, 32, '500', '#64748b');
+  const blob = await new Promise(ok => cv.toBlob(ok, 'image/png'));
+  const arq = new File([blob], `Corrida ${r.data}.png`, { type: 'image/png' });
+  if (navigator.canShare?.({ files: [arq] })) { try { await navigator.share({ files: [arq], title: r.nome }); return; } catch (e) { if (e?.name === 'AbortError') return; } }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = arq.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
