@@ -1,6 +1,6 @@
 // Corrida: plano, modo treino, treinos próprios e histórico. Fica dentro da aba Treinos.
-import { PLANO, FASES, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio, maisDias, diasEntre, agenda, mudarVelocidade, juntarPartes, proximasTrocas, corrigirDistancia } from './corrida-plano.js?v=202701012105';
-import { manterTela, telaAcesa } from './tela-acesa.js?v=202701012105';
+import { PLANO, FASES, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio, maisDias, diasEntre, agenda, mudarVelocidade, juntarPartes, proximasTrocas, corrigirDistancia } from './corrida-plano.js?v=202701012110';
+import { manterTela, telaAcesa } from './tela-acesa.js?v=202701012110';
 
 const GUARDA = 'corridaEmAndamento';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -201,7 +201,7 @@ function htmlPlano() {
   <p class="cor-nota">Cada semana do plano tem 3 treinos: qualidade, leve e longo. Se suas folgas forem poucas, ela pode levar mais de 7 dias, sem problema.</p>
   ${PLANO.map((s, i) => `${s.fase !== PLANO[i - 1]?.fase ? `<h3 class="cor-fase">${s.fase}</h3><p class="cor-nota" style="margin-top:0">${FASES[s.fase]}</p>` : ''}<details class="cor-cal ${s.semana === nAtual ? 'esta' : ''}" ${s.semana === nAtual || s.semana === nAtual + 1 ? 'open' : ''}><summary><span><b>Semana ${s.semana}</b><small>Total: ${nBR(s.treinos.reduce((a, t) => a + totais(expandir(blocosDe(t))).km, 0))} km</small></span>${s.recuperacao ? '<em>Mais leve</em>' : ''}</summary><div class="cor-tres">${s.treinos.map(cartao).join('')}</div></details>`).join('')}
   ${htmlAvisos()}
-  <section class="cor-cx"><label for="c-ajuste">Ajustar as velocidades de corrida do plano</label><select id="c-ajuste">${[-1.5, -1, -0.5, -0.3, 0, 0.3, 0.5, 1, 1.5].map(v => `<option value="${v}" ${Number(D.cfg.ajuste_kmh) === v ? 'selected' : ''}>${v === 0 ? 'Como está no plano' : `${v > 0 ? '+' : '−'}${vel(Math.abs(v))} km/h`}</option>`).join('')}</select>
+  <section class="cor-cx"><label for="c-ajuste">Ajustar as velocidades de corrida do plano</label><select id="c-ajuste">${[...new Set([-2, -1.5, -1, -0.5, 0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, Number(D.cfg.ajuste_kmh) || 0])].sort((a, b) => a - b).map(v => `<option value="${v}" ${Number(D.cfg.ajuste_kmh) === v ? 'selected' : ''}>${v === 0 ? 'Como está no plano' : `${v > 0 ? '+' : '−'}${vel(Math.abs(v))} km/h`}</option>`).join('')}</select>
   <label class="cor-chk"><input type="checkbox" id="c-voz" ${D.cfg.voz ? 'checked' : ''}> Avisos por voz durante o treino</label></section>
   <p class="cor-nota">Pare e procure atendimento se sentir dor no peito, tontura ou falta de ar fora do normal. Depois de muito tempo parado, vale fazer uma avaliação médica antes de aumentar a intensidade.</p>`;
 }
@@ -547,7 +547,7 @@ function telaFim(s, completo) {
       geral = await cx.q(cx.sb.from('treinos').insert({ data: cx.hojeISO(), tipo: 'corrida', duracao_min: Math.max(0.1, Math.round(x.seg / 6) / 10), distancia_km: Math.round(x.km * 100) / 100, kcal_ativas: kcal, descricao: `${s.treino.nome} (calorias estimadas)` }).select('id').single());
       const [r] = await cx.q(cx.sb.from('corrida_registros').insert({ data: cx.hojeISO(), nome: s.treino.nome, plano_chave: s.treino.chave, completo, avancar: s.treino.chave ? $('#f-av').value === '1' : true, duracao_seg: Math.round(x.seg), distancia_km: Math.round(x.km * 1000) / 1000, corrida_km: Math.round(x.corridaKm * 1000) / 1000, corrida_seg: Math.round(x.corridaSeg), esforco: esf, observacao: $('#f-obs').value.trim() || null, treino_id: geral.id }).select());
       D.regs.unshift(r); guardar(null); sub = 'plano';
-      const msg = await adaptar(s.treino.chave, esf, completo).catch(() => null);
+      const msg = await adaptar(s.treino.chave, esf, completo, x).catch(() => null);
       cx.aviso(msg || 'Treino salvo'); desenhar();
     } catch (e) { if (geral) await cx.sb.from('treinos').delete().eq('id', geral.id); ev.target.disabled = false; cx.falha(e); }
   };
@@ -556,16 +556,24 @@ function telaFim(s, completo) {
 
 // ---------------- plano que se adapta ----------------
 // Compara o esforço que você marcou com o esperado do treino. Muito mais fácil: as velocidades do plano sobem 0,2 km/h.
-// Bem mais difícil ou não terminou: descem 0,2 km/h. Limite de −2 a +2 km/h sobre o plano original.
-async function adaptar(chave, esf, completo) {
+// Bem mais difícil ou não terminou: descem 0,2 km/h. Se correu mais rápido que o plano sem sofrer, sobem até 0,5 km/h por treino.
+// Limite de −2 a +4 km/h sobre o plano original.
+async function adaptar(chave, esf, completo, feito) {
   if (!chave) return null;
   const t = TODOS_DO_PLANO.find(x => x.chave === chave); if (!t?.esf) return null;
   const [baixo, alto = baixo] = String(t.esf).match(/\d+/g)?.map(Number) || []; if (!baixo) return null;
   const atual = Number(D.cfg.ajuste_kmh || 0);
-  let passo = 0; if (!completo || esf >= alto + 2) passo = -0.2; else if (esf <= baixo - 2) passo = 0.2;
+  // velocidade real x velocidade planejada (já com o ajuste atual), só nas partes correndo
+  const pl = totais(expandir(comAjuste(t.blocos, atual)));
+  const vPlano = pl.corridaSeg > 0 ? pl.corridaKm / pl.corridaSeg * 3600 : 0;
+  const vReal = feito?.corridaSeg > 0 ? feito.corridaKm / feito.corridaSeg * 3600 : 0;
+  let passo = 0, motivo = '';
+  if (!completo || esf >= alto + 2) { passo = -0.2; motivo = 'foi pesado'; }
+  else if (vPlano && vReal > vPlano + 0.3 && esf <= alto + 1) { passo = Math.min(0.5, Math.round((vReal - vPlano) * 0.8 * 10) / 10); motivo = `você correu a ${vel(vReal)} km/h com esforço tranquilo`; }
+  else if (esf <= baixo - 2) { passo = 0.2; motivo = 'foi mais fácil que o esperado'; }
   if (!passo) return 'Treino salvo · esforço dentro do esperado, plano mantido';
-  const novo = Math.max(-2, Math.min(2, Math.round((atual + passo) * 10) / 10));
+  const novo = Math.max(-2, Math.min(4, Math.round((atual + passo) * 10) / 10));
   if (novo === atual) return 'Treino salvo';
   await salvarConfig({ ajuste_kmh: novo });
-  return `Treino salvo · ${passo > 0 ? 'foi mais fácil que o esperado: velocidades do plano +0,2 km/h' : 'foi pesado: velocidades do plano −0,2 km/h'} (ajuste total ${novo > 0 ? '+' : ''}${vel(novo)})`;
+  return `Treino salvo · ${motivo}: velocidades do plano ${passo > 0 ? '+' : '−'}${vel(Math.abs(passo))} km/h (ajuste total ${novo > 0 ? '+' : ''}${vel(novo)})`;
 }
