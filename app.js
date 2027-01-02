@@ -1,10 +1,10 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202701021300';
-import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202701021300';
-import { CATEGORIAS } from './ia-refeicao.js?v=202701021300';
-import './tela-acesa.js?v=202701021300'; // tela não apaga com o app aberto
-import { telaCorrida, temCorridaAberta } from './corrida.js?v=202701021300';
-import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202701021300';
+import { NUTRIENTES, nutrientesDaPorcao, somarNutrientes, percentuaisReferencia, FONTE_REFERENCIAS, paraGramas, densidade } from './nutrientes.js?v=202701021305';
+import { imc, classificarImc, tmb, gastoDoDia, balanco, mediaMovel7, relatorioSemanal, idadeEmAnos } from './calculos.js?v=202701021305';
+import { CATEGORIAS } from './ia-refeicao.js?v=202701021305';
+import './tela-acesa.js?v=202701021305'; // tela não apaga com o app aberto
+import { telaCorrida, temCorridaAberta } from './corrida.js?v=202701021305';
+import { interpretarFrase, termosDeBusca, gramasPelaMedida, normalizar } from './frase.js?v=202701021305';
 
 const SUPABASE_URL = 'https://sfykiuewcjhfucbscnkb.supabase.co'; // mesmo banco do Controle TG (login único)
 const SUPABASE_CHAVE_PUBLICA = 'sb_publishable_rgEqFrdGnE3TUQOTKQ-GXQ_0XhlKuTz'; // chave pública (protegida por RLS)

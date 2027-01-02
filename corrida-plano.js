@@ -144,7 +144,10 @@ export function comAjuste(blocos, aj = 0) {
   return blocos.map(b => ({ ...b, etapas: b.etapas.map(e => e.t === 'c' ? { ...e, v: Math.max(4, r1(e.v + Number(aj))) } : { ...e }) }));
 }
 export function expandir(blocos) {
-  return blocos.flatMap(b => Array.from({ length: b.vezes }, (_, i) => b.etapas.map(e => ({ ...e, bloco: b.titulo, volta: b.vezes > 1 ? i + 1 : 0, voltas: b.vezes }))).flat());
+  const lista = blocos.flatMap(b => Array.from({ length: b.vezes }, (_, i) => b.etapas.map(e => ({ ...e, bloco: b.titulo, volta: b.vezes > 1 ? i + 1 : 0, voltas: b.vezes }))).flat());
+  // A caminhada de recuperação da última volta some quando o bloco seguinte já começa caminhando
+  // (ex.: desaquecimento), para não descansar duas vezes seguidas.
+  return lista.filter((e, i) => !(e.t === 'd' && e.voltas > 1 && e.volta === e.voltas && lista[i + 1]?.t === 'd' && lista[i + 1].bloco !== e.bloco));
 }
 export function totais(etapas, real = null) {
   let seg = 0, dist = 0, cseg = 0, ckm = 0;
