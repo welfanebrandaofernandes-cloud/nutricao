@@ -1,6 +1,6 @@
 // Corrida: plano, modo treino, treinos próprios e histórico. Fica dentro da aba Treinos.
-import { PLANO, FASES, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio, maisDias, diasEntre, agenda, mudarVelocidade, juntarPartes, proximasTrocas, corrigirDistancia } from './corrida-plano.js?v=202701012130';
-import { manterTela, telaAcesa } from './tela-acesa.js?v=202701012130';
+import { PLANO, FASES, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio, maisDias, diasEntre, agenda, mudarVelocidade, juntarPartes, proximasTrocas, corrigirDistancia } from './corrida-plano.js?v=202701012105';
+import { manterTela, telaAcesa } from './tela-acesa.js?v=202701012105';
 
 const GUARDA = 'corridaEmAndamento';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -262,7 +262,6 @@ function detalhe(t) {
     ${blocos.map(b => { const princ = !/aquec/i.test(b.titulo); return `<section class="cor-bloco ${princ ? 'princ' : ''}" style="--c:${corDe(t)}"><header><b>${esc(b.titulo)}</b>${b.vezes > 1 ? `<span>${b.vezes} vezes</span>` : ''}</header>${b.etapas.map(e => `<div class="cor-et ${e.t}"><span>${++n}</span><div><b>${medida(e)}${e.conv ? ' em ritmo de conversa' : e.t === 'c' ? ` a ${vel(e.v)} km/h` : ' caminhando'}</b><small>${e.conv ? `${e.km != null ? `${relogio(segundosDa(e))} · ` : ''}até ${vel(e.v)} km/h, ou mais lento` : e.t === 'c' ? `${e.km != null ? `${relogio(segundosDa(e))} · ` : ''}faixa ${vel(e.v - 0.3)} a ${vel(e.v + 0.3)}` : `cerca de ${vel(e.v)} km/h`}</small></div><em>${e.t === 'c' ? 'Corrida' : 'Descanso'}</em></div>`).join('')}</section>`; }).join('')}
     ${inscrito ? '' : htmlAvisos()}
     ${txtAlvo(t)}
-    <label class="cor-nota" style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="c-gps" style="width:auto"> Correr na rua — medir distância e ritmo pelo GPS do celular</label>
     <button class="cor-ir" id="c-comecar">Começar treino</button>
     <div class="linha">${t.id ? '<button class="cor-sec" id="c-editar">Editar</button><button class="cor-sec" id="c-excluir">Excluir</button>' : '<button class="cor-sec" id="c-copiar">Copiar e editar</button>'}${t.chave && proximo(D.regs)?.chave === t.chave ? '<button class="cor-sec" id="c-pular">Pular este</button>' : ''}</div>`);
   const $ = s => cx.tela.querySelector(s);
