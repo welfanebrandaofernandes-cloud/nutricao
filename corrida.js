@@ -1,6 +1,6 @@
 // Corrida: plano, modo treino, treinos próprios e histórico. Fica dentro da aba Treinos.
-import { PLANO, FASES, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio, maisDias, diasEntre, agenda, mudarVelocidade, juntarPartes, proximasTrocas, corrigirDistancia } from './corrida-plano.js?v=202701012115';
-import { manterTela, telaAcesa } from './tela-acesa.js?v=202701012115';
+import { PLANO, FASES, TODOS_DO_PLANO, PRONTOS, TIPOS_CORRIDA, V_CAMINHADA, segundosDa, kmDa, comAjuste, expandir, totais, proximo, kcalAtivas, avancarRelogio, maisDias, diasEntre, agenda, mudarVelocidade, juntarPartes, proximasTrocas, corrigirDistancia } from './corrida-plano.js?v=202701012120';
+import { manterTela, telaAcesa } from './tela-acesa.js?v=202701012120';
 
 const GUARDA = 'corridaEmAndamento';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -29,6 +29,7 @@ export async function telaCorrida(contexto) {
     q(sb.from('corrida_registros').select('*').order('data', { ascending: false }).order('criado_em', { ascending: false }).limit(1000)), lerGarmin().catch(e => (console.error(e), []))]);
   D = { cfg: { ajuste_kmh: 0, voz: true, datas: [], ...cfg[0] }, meus, regs, garmin, zonas: null };
   D.zonas = await carregarZonas().catch(e => (console.error(e), null));
+  await unirComGarmin().catch(e => console.error(e));
   await verInscricao().catch(e => console.error(e));
   desenhar();
   // Treino recente ainda sem os dados do relógio: busca sozinho, no máximo a cada 10 min.
@@ -49,12 +50,25 @@ function pares() {
   return { m, soltas: D.garmin.filter(g => !usados.has(g.id)) };
 }
 const doRelogio = r => pares().m.get(r.id);
+// Quando a corrida do app tem par no relógio, fica só a do Garmin (dados reais): apaga a estimada e liga o registro a ela.
+// Assim o treino não aparece duas vezes nem fica como "possível duplicado".
+const doGarmin = id => (D.garmin || []).some(g => g.id === id);
+async function unirComGarmin() {
+  for (const [rid, g] of pares().m) {
+    const r = D.regs.find(x => x.id === rid);
+    if (!r || r.treino_id === g.id) continue;
+    if (r.treino_id && !doGarmin(r.treino_id)) await cx.q(cx.sb.from('treinos').delete().eq('id', r.treino_id).eq('origem', 'manual'));
+    await cx.q(cx.sb.from('corrida_registros').update({ treino_id: g.id }).eq('id', r.id));
+    r.treino_id = g.id;
+  }
+}
 const txtGarmin = g => [g.fc_media && `FC média ${g.fc_media}${zonaDe(g.fc_media) != null ? ` (${ZONAS[zonaDe(g.fc_media)][0]})` : ''}`, g.fc_max && `máx. ${g.fc_max}`, g.cadencia && `cadência ${Math.round(g.cadencia)}${g.cadencia < 160 ? ' ⚠️' : ''}`, g.kcal_ativas && `${g.kcal_ativas} kcal`].filter(Boolean).join(' · ');
 async function sincronizar(dias, quieto = false) {
   try {
     const r = await cx.sincronizarGarmin(dias);
     if (r?.erro) { if (!quieto) cx.aviso(r.erro); return; }
     D.garmin = await lerGarmin();
+    await unirComGarmin().catch(e => console.error(e));
     if (!quieto) cx.aviso('Garmin sincronizado');
   } catch (e) { if (!quieto) cx.falha(e); }
   finally { if (sub === 'historico' && cx.tela.querySelector('.cor-abas')) desenhar(); }
@@ -245,13 +259,13 @@ async function corrigirRegistro(r) {
   const km = lerKm(txt, r.duracao_seg); if (!km) return cx.aviso('Confira a distância digitada');
   const n = corrigirDistancia({ km: Number(r.distancia_km), corridaKm: Number(r.corrida_km), seg: r.duracao_seg, corridaSeg: r.corrida_seg }, km), novo = { distancia_km: km, corrida_km: Math.round(n.corridaKm * 1000) / 1000 };
   await cx.q(cx.sb.from('corrida_registros').update(novo).eq('id', r.id));
-  if (r.treino_id) await cx.q(cx.sb.from('treinos').update({ distancia_km: Math.round(km * 100) / 100, kcal_ativas: kcalAtivas(await cx.pesoAtual().catch(() => null), n) }).eq('id', r.treino_id));
+  if (r.treino_id && !doGarmin(r.treino_id)) await cx.q(cx.sb.from('treinos').update({ distancia_km: Math.round(km * 100) / 100, kcal_ativas: kcalAtivas(await cx.pesoAtual().catch(() => null), n) }).eq('id', r.treino_id));
   D.regs = D.regs.map(x => x.id === r.id ? { ...x, ...novo } : x); cx.aviso('Distância corrigida'); desenhar();
 }
 async function apagarRegistro(r) {
   if (!confirm('Excluir este registro de corrida?')) return;
   await cx.q(cx.sb.from('corrida_registros').delete().eq('id', r.id));
-  if (r.treino_id) await cx.q(cx.sb.from('treinos').delete().eq('id', r.treino_id));
+  if (r.treino_id && !doGarmin(r.treino_id)) await cx.q(cx.sb.from('treinos').delete().eq('id', r.treino_id));
   D.regs = D.regs.filter(x => x.id !== r.id); desenhar();
 }
 
