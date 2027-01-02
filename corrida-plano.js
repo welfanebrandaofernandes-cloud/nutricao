@@ -22,7 +22,7 @@ export const TIPOS_CORRIDA = {
 const f = n => String(n).replace('.', ',');
 function r1(x) { return Math.round(x * 10) / 10; }
 const conversa = (medida, v) => ({ ...corre(medida, v), conv: true });
-const aq = (m = 5) => bloco('Aquecimento', [anda(m * 60)]), des = (m = 4) => bloco('Desaquecimento', [anda(m * 60)]);
+const aq = () => bloco("Aquecimento", [anda(180)]), des = () => bloco("Desaquecimento", [anda(180)]); // 3 min de caminhada
 const txt = {
   blocos: ['Acostumar pernas e tendões ao impacto, em doses pequenas.', 'Corra solto, sem disputar com a esteira. A caminhada faz parte do treino: não pule.', '3 a 4'],
   escada: ['Aprender a sustentar trechos maiores e voltar a respirar bem depois.', 'O trecho do meio é o mais longo: chegue nele com sobra.', '4 a 5'],
